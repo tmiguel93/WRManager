@@ -2,7 +2,7 @@
 import { cat, isEndurance, isWindow, seatsFor, weekLabel } from "@/game/data";
 import { ovr } from "@/game/generate";
 import TrackCanvas from "../TrackCanvas";
-import { CarLivery } from "../Livery";
+import { CarSprite } from "../CarSprite";
 import { blockers, currentRace, nextRace, playerTeam, SUPPLIED, teamStandings } from "@/game/season";
 import { carRating, forecast, weightsFor } from "@/game/sim";
 import { useGame } from "../ctx";
@@ -73,7 +73,7 @@ export default function Dashboard({ onRace }: { onRace: () => void }) {
       )}
       {!nr && (
         <section className="hero" style={{ gridTemplateColumns: "auto 1fr" }}>
-          <div style={{ padding: 18 }}><CarLivery colors={team.colors} number={world.drivers[team.driverIds[0]]?.number ?? 7} width={90} /></div>
+          <div style={{ padding: 18 }}><CarSprite colors={team.colors} tier={team.tier} seed={team.id} width={80} /></div>
           <div className="copy">
             <h2>{window ? "Janela de negociações" : "Fim de temporada"}</h2>
             <div className="muted">O calendário da próxima temporada sai na virada do ano. Use as semanas para montar a equipe.</div>

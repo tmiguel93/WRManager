@@ -7,7 +7,7 @@ import { DEV_FOCUS, devQuote, devSlots, IN_HOUSE, playerTeam, rngFor, startDev, 
 import { teamReliability, weightsFor } from "@/game/sim";
 import type { InHousePart, PartKey, SuppliedPart } from "@/game/types";
 import { useGame } from "../ctx";
-import { CarLivery } from "../Livery";
+import { CarSprite } from "../CarSprite";
 import { Bar, Money, Seg, SponsorLogo } from "../ui";
 
 type Focus = keyof typeof DEV_FOCUS;
@@ -127,7 +127,7 @@ export default function Car() {
 
         <div className="stack" style={{ gap: 16, alignContent: "start" }}>
           <section className="panel" style={{ display: "grid", placeItems: "center" }}>
-            <CarLivery colors={team.colors} number={world.drivers[team.driverIds[0]]?.number ?? 1} width={120} />
+            <CarSprite colors={team.colors} tier={team.tier} seed={team.id} width={104} />
           </section>
           <section className="panel">
             <h3>Fornecedores</h3>

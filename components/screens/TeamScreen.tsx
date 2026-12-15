@@ -3,7 +3,8 @@ import { useState } from "react";
 import { cat, PATHS } from "@/game/data";
 import { playerTeam } from "@/game/season";
 import { useGame } from "../ctx";
-import { CarLivery, Suit } from "../Livery";
+import { Suit } from "../Livery";
+import { CarSprite } from "../CarSprite";
 import { Modal, TeamLogo } from "../ui";
 import { EmblemEditorModal } from "../EmblemEditor";
 import { TEMPLATES } from "@/game/emblem";
@@ -60,7 +61,7 @@ export default function TeamScreen({ onReset }: { onReset: () => void }) {
         </div>
         <section className="panel" style={{ alignSelf: "start", display: "grid", placeItems: "center", gap: 12 }}>
           <div className="row" style={{ alignItems: "flex-end", gap: 24 }}>
-            <CarLivery colors={team.colors} number={world.drivers[team.driverIds[0]]?.number ?? 1} width={120} />
+            <CarSprite colors={team.colors} tier={team.tier} seed={team.id} width={104} />
             <Suit colors={team.colors} width={70} />
           </div>
         </section>

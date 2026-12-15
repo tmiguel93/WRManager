@@ -5,7 +5,8 @@ import { generateWorld } from "@/game/generate";
 import { initWorld } from "@/game/season";
 import { Logo } from "@/game/logo";
 import type { LogoSpec, World } from "@/game/types";
-import { CarLivery, Suit } from "./Livery";
+import { Suit } from "./Livery";
+import { CarSprite } from "./CarSprite";
 import { EmblemEditorModal } from "./EmblemEditor";
 import { emblemSvg, TEMPLATES, type EmblemLayer } from "@/game/emblem";
 
@@ -151,7 +152,7 @@ export default function NewGame({ manager, onCreate }: { manager: string; onCrea
             </div>
           </div>
           <div className="row" style={{ justifyContent: "center", gap: 28, margin: "18px 0", alignItems: "flex-end" }}>
-            <CarLivery colors={colors} number={7} width={110} />
+            <CarSprite colors={colors} tier={family === "endurance" ? 20 : 10} width={96} />
             <Suit colors={colors} width={66} />
           </div>
           <p className="muted" style={{ fontSize: 14 }}>

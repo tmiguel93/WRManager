@@ -102,19 +102,49 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
   view.current.follow = follow === "all" ? null : follow;
   const trackMemo = useMemo(() => ({ id: track.id, kind: track.kind, seed: track.seed }), [track.id, track.kind, track.seed]);
 
-  // laço da corrida
+  // laço da corrida: cada volta é calculada no início e animada durante lapMs.
+  // A última volta também é animada antes da bandeirada aparecer.
+  const pendingFinish = useRef(false);
+  function tick() {
+    const cur = stRef.current;
+    if (!cur) return;
+    if (pendingFinish.current) {
+      pendingFinish.current = false;
+      cur.finished = true;
+    } else {
+      if (cur.finished) return;
+      stepLap(worldRef.current, cur);
+      if (cur.finished && cur.lap >= cur.laps) {
+        cur.finished = false;
+        pendingFinish.current = true;
+      }
+      view.current.lapStart = performance.now();
+    }
+    view.current.st = cur;
+    setSt({ ...cur });
+  }
+  function skipToEnd() {
+    const cur = stRef.current!;
+    pendingFinish.current = false;
+    if (cur.lap >= cur.laps) cur.finished = true;
+    while (!cur.finished) stepLap(worldRef.current, cur);
+    view.current.st = cur;
+    setSt({ ...cur });
+  }
   useEffect(() => {
     if (stage !== "race" || paused || !racing) return;
-    const id = setInterval(() => {
-      const cur = stRef.current;
-      if (!cur || cur.finished) return;
-      stepLap(worldRef.current, cur);
-      view.current.lapStart = performance.now();
-      view.current.st = cur;
-      setSt({ ...cur });
-    }, lapMsFor(stRef.current, speed));
+    // largada: a primeira volta começa a andar na hora
+    if (stRef.current && stRef.current.lap === 0) tick();
+    const id = setInterval(tick, lapMsFor(stRef.current, speed));
     return () => clearInterval(id);
   }, [stage, paused, speed, racing]);
+
+  // o aviso "Luzes apagadas!" some sozinho
+  useEffect(() => {
+    if (!lightsOut) return;
+    const t = setTimeout(() => setLightsOut(false), 2000);
+    return () => clearTimeout(t);
+  }, [lightsOut]);
 
   // atalho de teste (só em desenvolvimento): window.__race.step(n) avança n voltas
   useEffect(() => {
@@ -152,7 +182,6 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
         setRacing(true);
       }, 5 * 620 + 500 + Math.random() * 900),
     );
-    timers.push(setTimeout(() => setLightsOut(false), 5 * 620 + 2600));
     return () => timers.forEach(clearTimeout);
   }, [stage, racing]);
 
@@ -396,7 +425,7 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
                     {st.finished ? (
                       <button className="btn primary" onClick={() => finish(st)}>Ver resultado</button>
                     ) : (
-                      <button className="btn" disabled={!racing} onClick={() => { const cur = stRef.current!; while (!cur.finished) stepLap(world, cur); view.current.st = cur; setSt({ ...cur }); }}>Pular para o fim</button>
+                      <button className="btn" disabled={!racing} onClick={skipToEnd}>Pular para o fim</button>
                     )}
                   </div>
                 </div>

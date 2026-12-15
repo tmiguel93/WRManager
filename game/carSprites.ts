@@ -69,13 +69,12 @@ function paint(im: HTMLImageElement, type: string, c: Colors): HTMLCanvasElement
       }
     } else {
       // esportivos coloridos (vermelho/azul) ou brancos: a lataria vira a cor principal
-      const white = type === "touring" && sat < 0.14 && mx > 0.7;
-      if (sat > 0.38 && mx > 0.25) {
+      // lataria = pixels puxados para a cor de base do modelo (azul no turismo, vermelho nos outros),
+      // incluindo reflexos claros; vidros e pneus (cinza/preto) ficam como estão
+      const baseCh = type === "touring" ? b - Math.max(r, g) : r - Math.max(g, b);
+      if ((sat > 0.38 && mx > 0.25) || (baseCh > 0.06 && mx > 0.35)) {
         target = P;
-        shade = 0.35 + 0.75 * mx;
-      } else if (white) {
-        target = P;
-        shade = 0.55 + 0.45 * ((mx - 0.7) / 0.3);
+        shade = Math.min(1.12, 0.35 + 0.75 * mx);
       }
     }
     if (!target) continue;

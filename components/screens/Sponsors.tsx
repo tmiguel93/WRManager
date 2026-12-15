@@ -2,7 +2,7 @@
 import { acceptSponsor, money, negotiateSponsor, objectiveText, sponsorSlots } from "@/game/market";
 import { playerTeam, rngFor } from "@/game/season";
 import { useGame } from "../ctx";
-import { CarLivery } from "../Livery";
+import { CarSprite } from "../CarSprite";
 import { SponsorLogo } from "../ui";
 
 export default function Sponsors() {
@@ -84,7 +84,7 @@ export default function Sponsors() {
             </div>
           </section>
           <section className="panel" style={{ display: "grid", placeItems: "center", gap: 10 }}>
-            <CarLivery colors={team.colors} number={world.drivers[team.driverIds[0]]?.number ?? 1} width={110} />
+            <CarSprite colors={team.colors} tier={team.tier} seed={team.id} width={96} />
             <div className="row wrap" style={{ justifyContent: "center" }}>
               {p.sponsors.map((d) => {
                 const s = world.sponsors.find((x) => x.id === d.sponsorId)!;
