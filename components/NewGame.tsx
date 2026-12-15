@@ -1,6 +1,6 @@
 "use client";
 import { useMemo, useState } from "react";
-import { PALETTE, PATHS } from "@/game/data";
+import { cat, PALETTE, PATHS } from "@/game/data";
 import { generateWorld } from "@/game/generate";
 import { initWorld } from "@/game/season";
 import { Logo } from "@/game/logo";
@@ -44,6 +44,7 @@ export default function NewGame({ manager, onCreate }: { manager: string; onCrea
   const [shape, setShape] = useState<LogoSpec["shape"]>("shield");
   const [nat, setNat] = useState("BRA");
   const [pathId, setPathId] = useState("estrategista");
+  const [family, setFamily] = useState<"formula" | "endurance">("formula");
   const [seed] = useState(() => Math.floor(Math.random() * 2 ** 30));
   const [custom, setCustom] = useState<EmblemLayer[] | null>(null);
   const [tplId, setTplId] = useState(TEMPLATES[0].id);
@@ -54,7 +55,7 @@ export default function NewGame({ manager, onCreate }: { manager: string; onCrea
   const valid = mgr.trim().length >= 2 && name.trim().length >= 3 && short.trim().length >= 2;
 
   function create() {
-    const w = generateWorld({ manager: mgr.trim(), teamName: name.trim(), short: short.trim(), colors, shape, pathId, nat });
+    const w = generateWorld({ manager: mgr.trim(), teamName: name.trim(), short: short.trim(), colors, shape, pathId, nat, family });
     w.teams[w.player.teamId].logo.seed = seed;
     w.teams[w.player.teamId].logo.layers = layers;
     onCreate(initWorld(w));
@@ -65,7 +66,7 @@ export default function NewGame({ manager, onCreate }: { manager: string; onCrea
       <div className="page-head">
         <div>
           <h1>Nova equipe</h1>
-          <p>Você começa na Fórmula Base Regional, sem pilotos e sem contratos. A janela de dezembro e janeiro é para montar tudo antes da primeira etapa.</p>
+          <p>Você começa na {cat(family === "endurance" ? 20 : 10).name}, sem pilotos e sem contratos. A janela de dezembro e janeiro é para montar tudo antes da primeira etapa.</p>
         </div>
       </div>
       <div className="grid g-main">
@@ -111,6 +112,23 @@ export default function NewGame({ manager, onCreate }: { manager: string; onCrea
             </div>
           </section>
           <section className="panel">
+            <h3>Modalidade <span className="muted">dá para migrar depois, por convite</span></h3>
+            <div className="pathgrid fam">
+              <button type="button" className="pathcard" aria-pressed={family === "formula"} onClick={() => setFamily("formula")}>
+                <img src="/cars/formula-1.png" alt="" className="famcar" />
+                <div className="n">Monopostos</div>
+                <div className="p">Dois carros, um piloto em cada. Corridas curtas, da Fórmula Base Regional à elite.</div>
+                <div className="c">Começa em: {cat(10).name}</div>
+              </button>
+              <button type="button" className="pathcard" aria-pressed={family === "endurance"} onClick={() => setFamily("endurance")}>
+                <img src="/cars/touring-2.png" alt="" className="famcar" />
+                <div className="n">Turismo e endurance</div>
+                <div className="p">Um carro com três pilotos que se revezam. Provas de 4 a 24 horas com várias classes na pista, do turismo ao Hypercar.</div>
+                <div className="c">Começa em: {cat(20).name}</div>
+              </button>
+            </div>
+          </section>
+          <section className="panel">
             <h3>Perfil de gestão <span className="muted">cada perfil tem um ponto forte e um custo</span></h3>
             <div className="pathgrid">
               {PATHS.map((p) => (
@@ -129,7 +147,7 @@ export default function NewGame({ manager, onCreate }: { manager: string; onCrea
             <Logo spec={logo} colors={colors} size={84} />
             <div>
               <h2>{name || "Sua equipe"}</h2>
-              <div className="muted">{nat} · Fórmula Base Regional</div>
+              <div className="muted">{nat} · {cat(family === "endurance" ? 20 : 10).name}</div>
             </div>
           </div>
           <div className="row" style={{ justifyContent: "center", gap: 28, margin: "18px 0", alignItems: "flex-end" }}>

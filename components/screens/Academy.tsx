@@ -1,4 +1,5 @@
 "use client";
+import { seatsFor } from "@/game/data";
 import { useState } from "react";
 import { money } from "@/game/market";
 import { academyCapacity, playerTeam, releaseYouth, scoutWidth, signYouth, youthCost } from "@/game/season";
@@ -34,7 +35,7 @@ export default function Academy() {
           {members.map((d) => (
             <DriverCard key={d.id} d={d} team={team}>
               <div className="row wrap" style={{ gap: 6 }}>
-                <button className="btn small primary" disabled={d.age < 15 || team.driverIds.length >= 2} title={d.age < 15 ? "Precisa ter 15 anos" : team.driverIds.length >= 2 ? "Sem vaga na equipe" : ""} onClick={() => setPromote(d)}>
+                <button className="btn small primary" disabled={d.age < 15 || team.driverIds.length >= seatsFor(team.tier)} title={d.age < 15 ? "Precisa ter 15 anos" : team.driverIds.length >= seatsFor(team.tier) ? "Sem vaga na equipe" : ""} onClick={() => setPromote(d)}>
                   Promover
                 </button>
                 <button className="btn small" onClick={() => { act((w) => releaseYouth(w, d.id)); toast(`${d.last} deixou a Academy.`); }}>Liberar</button>

@@ -30,7 +30,11 @@ export default function Season() {
         <div className="row wrap" style={{ marginBottom: 12 }}>
           <label htmlFor="tier" className="muted" style={{ fontSize: 14 }}>Categoria</label>
           <select id="tier" className="input" style={{ width: 260 }} value={tier} onChange={(e) => setTier(Number(e.target.value))}>
-            {CATEGORIES.map((c) => <option key={c.tier} value={c.tier}>{c.name}{c.tier === team.tier ? " (sua)" : ""}</option>)}
+            {(["formula", "endurance"] as const).map((f) => (
+              <optgroup key={f} label={f === "endurance" ? "Turismo e endurance" : "Monopostos"}>
+                {CATEGORIES.filter((c) => (c.family || "formula") === f).map((c) => <option key={c.tier} value={c.tier}>{c.name}{c.tier === team.tier ? " (sua)" : ""}</option>)}
+              </optgroup>
+            ))}
           </select>
           {tier !== team.tier && <span className="dim" style={{ fontSize: 13 }}>Outras categorias são simuladas por estatística no fim da temporada.</span>}
         </div>
@@ -43,20 +47,21 @@ export default function Season() {
             <tbody>
               {world.calendar.map((e) => {
                 const tr = world.tracks.find((t) => t.id === e.trackId)!;
-                const w = e.result?.[0];
+                const w = e.result?.find((r) => r.pos === 1 && (r.cls == null || r.cls === team.tier)) || e.result?.[0];
                 const mine = e.result?.filter((r) => r.teamId === team.id) || [];
+                const crewOf = (r: NonNullable<typeof w>) => (r.crew ? r.crew.map((id) => world.drivers[id]?.last).join("/") : `${world.drivers[r.driverId]?.first[0]}. ${world.drivers[r.driverId]?.last}`);
                 return (
                   <tr key={e.round} className={!e.done && e.week === world.week ? "me" : ""}>
                     <td className="num">{e.round}</td>
                     <td className="num">{weekLabel(e.week)}</td>
                     <td>
                       <div className="row" style={{ gap: 10 }}>
-                        <svg viewBox="0 0 1000 620" width="54" height="34" aria-hidden="true"><path d={trackSvgPath(buildTrack(tr.seed, tr.kind), 6)} fill="none" stroke={e.done ? "var(--dim)" : "var(--team)"} strokeWidth="34" strokeLinejoin="round" /></svg>
+                        <svg viewBox={tr.kind === "endurance" ? "0 0 1800 1116" : "0 0 1000 620"} width="54" height="34" aria-hidden="true"><path d={trackSvgPath(buildTrack(tr.seed, tr.kind), 6)} fill="none" stroke={e.done ? "var(--dim)" : "var(--team)"} strokeWidth={tr.kind === "endurance" ? 60 : 34} strokeLinejoin="round" /></svg>
                         <span><Nat code={tr.nat} /> {tr.country} <span className="dim" style={{ fontSize: 13 }}>· {tr.name}</span></span>
                       </div>
                     </td>
                     <td className="muted">{tr.kind}{e.wet ? " · chuva" : ""}</td>
-                    <td>{w ? `${world.drivers[w.driverId]?.first[0]}. ${world.drivers[w.driverId]?.last}` : "—"}</td>
+                    <td>{w ? crewOf(w) : "—"}</td>
                     <td className="num">{mine.map((r) => (r.pos ? `${r.pos}º` : "Ab")).join(" / ") || "—"}</td>
                     <td className="r">{e.done && <button className="btn small" onClick={() => setEv(e)}>Resultado</button>}</td>
                   </tr>
@@ -139,7 +144,11 @@ export default function Season() {
                 return (
                   <tr key={r.driverId} className={t?.isPlayer ? "me" : ""}>
                     <td className="num">{r.pos || "Ab"}</td>
-                    <td>{d ? `${d.first} ${d.last}` : "—"} <span className="dim" style={{ fontSize: 13 }}>{t?.short}</span>{ev.fastest === r.driverId && <span className="fast"> · volta mais rápida</span>}</td>
+                    <td>
+                      {r.cls != null && <span className={"cls" + (r.cls === team.tier ? " mine" : "")}>{cat(r.cls).short}</span>}
+                      {r.crew ? r.crew.map((id) => world.drivers[id]?.last).join(" / ") : d ? `${d.first} ${d.last}` : "—"} <span className="dim" style={{ fontSize: 13 }}>{t?.short}</span>
+                      {(r.crew ? r.crew.includes(ev.fastest || "") : ev.fastest === r.driverId) && <span className="fast"> · volta mais rápida</span>}
+                    </td>
                     <td className="num">{r.grid}</td>
                     <td className="r num">{r.gap}</td>
                     <td className="r num">{r.points || ""}</td>

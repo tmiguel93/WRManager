@@ -1,4 +1,5 @@
 "use client";
+import { seatsFor } from "@/game/data";
 import { useState } from "react";
 import { money, releaseDriver } from "@/game/market";
 import { playerTeam } from "@/game/season";
@@ -27,7 +28,7 @@ export default function Drivers() {
         <button className="btn primary" onClick={() => go("mercado")}>Buscar pilotos</button>
       </div>
       {drivers.length === 0 && (
-        <div className="panel"><p>Nenhum piloto contratado. A primeira etapa exige dois.</p><button className="btn primary" onClick={() => go("mercado")}>Abrir o mercado</button></div>
+        <div className="panel"><p>Nenhum piloto contratado. A primeira etapa exige {seatsFor(team.tier) === 3 ? "três (um carro, três pilotos)" : "dois"}.</p><button className="btn primary" onClick={() => go("mercado")}>Abrir o mercado</button></div>
       )}
       <div className="stack" style={{ gap: 16 }}>
         {drivers.map((d) => {

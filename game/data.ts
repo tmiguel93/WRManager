@@ -11,8 +11,27 @@ export const CATEGORIES: Category[] = [
   { tier: 8, name: "Fórmula Vee Brasil", short: "F-Vee", driverLevel: [42, 60], budgetScale: 1.6, laps: [16, 20] },
   { tier: 9, name: "Fórmula Júnior Paulista", short: "F-Júnior", driverLevel: [38, 56], budgetScale: 1.3, laps: [14, 18] },
   { tier: 10, name: "Fórmula Base Regional", short: "F-Base", driverLevel: [34, 53], budgetScale: 1, laps: [12, 16] },
+  // ——— Endurance (11 = topo, 20 = base). Classes rápidas correm junto com as mais lentas ———
+  { tier: 11, name: "Mundial de Endurance — Hypercar", short: "Hypercar", driverLevel: [72, 92], budgetScale: 45, laps: [0, 0], family: "endurance", car: "proto", classFactor: 1.0, hours: 24, minutes1x: 120, companions: [12, 14] },
+  { tier: 12, name: "Protótipo 2 Internacional", short: "P2", driverLevel: [64, 82], budgetScale: 12, laps: [0, 0], family: "endurance", car: "proto", classFactor: 1.05, hours: 12, minutes1x: 90, companions: [13, 15] },
+  { tier: 13, name: "Protótipo 3 Continental", short: "P3", driverLevel: [60, 77], budgetScale: 7, laps: [0, 0], family: "endurance", car: "proto", classFactor: 1.1, hours: 8, minutes1x: 75, companions: [15] },
+  { tier: 14, name: "GT3 Mundial", short: "GT3 Mundial", driverLevel: [60, 78], budgetScale: 7, laps: [0, 0], family: "endurance", car: "gt", classFactor: 1.16, hours: 8, minutes1x: 75, companions: [11, 12] },
+  { tier: 15, name: "GT3 Copa Americana", short: "GT3 Copa", driverLevel: [56, 74], budgetScale: 5, laps: [0, 0], family: "endurance", car: "gt", classFactor: 1.18, hours: 6, minutes1x: 60, companions: [13] },
+  { tier: 16, name: "GT4 Internacional", short: "GT4 Int.", driverLevel: [52, 70], budgetScale: 3.5, laps: [0, 0], family: "endurance", car: "gt", classFactor: 1.24, hours: 6, minutes1x: 60, companions: [17] },
+  { tier: 17, name: "GT4 Sul-Americano", short: "GT4 Sul-Am", driverLevel: [48, 66], budgetScale: 2.6, laps: [0, 0], family: "endurance", car: "gt", classFactor: 1.26, hours: 6, minutes1x: 60, companions: [18] },
+  { tier: 18, name: "Copa Turismo Sul-Americana", short: "Turismo Sul-Am", driverLevel: [44, 62], budgetScale: 1.8, laps: [0, 0], family: "endurance", car: "touring", classFactor: 1.3, hours: 4, minutes1x: 45, companions: [19] },
+  { tier: 19, name: "Turismo Nacional", short: "Turismo Nac.", driverLevel: [40, 58], budgetScale: 1.4, laps: [0, 0], family: "endurance", car: "touring", classFactor: 1.32, hours: 4, minutes1x: 45, companions: [20, 18] },
+  { tier: 20, name: "Turismo Regional", short: "Turismo Reg.", driverLevel: [34, 54], budgetScale: 1, laps: [0, 0], family: "endurance", car: "touring", classFactor: 1.34, hours: 4, minutes1x: 45, companions: [19] },
 ];
 export const cat = (tier: number) => CATEGORIES[tier - 1];
+export const isEndurance = (tier: number) => tier > 10;
+export const familyOf = (tier: number) => (tier > 10 ? "endurance" : "formula");
+export const topTier = (tier: number) => (tier > 10 ? 11 : 1);
+export const baseTier = (tier: number) => (tier > 10 ? 20 : 10);
+export const eqTier = (tier: number) => (tier > 10 ? tier - 10 : tier); // nível equivalente (fornecedores, nacionalidades)
+export const seatsFor = (tier: number) => (tier > 10 ? 3 : 2);
+export const carTypeOf = (tier: number) => cat(tier).car || "formula";
+export const ENDURANCE_WEEKS = [8, 14, 20, 26, 32, 38, 44];
 
 export const POINTS = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1];
 export const RACE_PRIZE = [60, 42, 30, 22, 16, 12, 9, 7, 5, 3]; // mil × escala
@@ -254,6 +273,18 @@ export const TRACKS_DEF = [
   { id: "cur", name: "Anel das Araucárias", country: "Curitiba", nat: "BRA", kind: "travada", rain: 0.45, ov: 0.35, deg: 1.0, base: 70 },
   { id: "car", name: "Circuito da Serra Gaúcha", country: "Rio Grande do Sul", nat: "BRA", kind: "mista", rain: 0.4, ov: 0.45, deg: 1.1, base: 68 },
   { id: "bah", name: "Circuito do Deserto", country: "Bahrein", nat: "BHR", kind: "travada", rain: 0.02, ov: 0.65, deg: 1.35, base: 92 },
+] as const;
+
+// Pistas de endurance: longas, com retas enormes. base = volta de referência da classe mais rápida (s)
+export const ENDURANCE_TRACKS_DEF = [
+  { id: "e-sarthe", name: "Circuito das 24 Horas", country: "França", nat: "FRA", km: 13.6, rain: 0.3, ov: 0.8, deg: 0.9, base: 212 },
+  { id: "e-norte", name: "Anel Verde do Norte", country: "Alemanha", nat: "GER", km: 25.3, rain: 0.45, ov: 0.6, deg: 1.0, base: 500 },
+  { id: "e-ardenas", name: "Ardenas Longo", country: "Bélgica", nat: "BEL", km: 7.0, rain: 0.45, ov: 0.75, deg: 1.0, base: 128 },
+  { id: "e-florida", name: "Aeródromo da Flórida", country: "EUA", nat: "USA", km: 6.0, rain: 0.25, ov: 0.65, deg: 1.25, base: 112 },
+  { id: "e-panorama", name: "Monte Panorama do Sul", country: "Austrália", nat: "AUS", km: 6.2, rain: 0.2, ov: 0.5, deg: 1.1, base: 122 },
+  { id: "e-fuji", name: "Circuito do Monte Sagrado", country: "Japão", nat: "JPN", km: 4.6, rain: 0.35, ov: 0.6, deg: 1.0, base: 92 },
+  { id: "e-seis", name: "Autódromo das Seis Horas", country: "Goiás", nat: "BRA", km: 4.3, rain: 0.2, ov: 0.55, deg: 1.05, base: 86 },
+  { id: "e-serra", name: "Circuito da Serra Longa", country: "Rio Grande do Sul", nat: "BRA", km: 5.8, rain: 0.4, ov: 0.55, deg: 1.1, base: 108 },
 ] as const;
 
 export const SUPPLIER_DEF = {

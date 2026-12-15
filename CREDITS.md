@@ -9,6 +9,10 @@
 - **bgfx** (BSD-2) — a técnica do exemplo 38-bloom (camada emissiva reduzida, desfocada e somada) serviu de referência para o bloom em Canvas 2D; nenhum código copiado.
 - **Claude-Code-Game-Studios** (MIT) — guia de navegação e feedback usado nas durações das transições (troca 200+200 ms, empilhar 250 ms, movimento reduzido = fade de 100 ms).
 
+## Carros (sprites)
+- **2D Race Cars**, de looneybits — https://looneybits.itch.io/2d-race-cars — CC0. Monopostos (`public/cars/formula-*.png`), reduzidos, girados e recoloridos em tempo real com as cores de cada equipe.
+- **2D Sport Cars**, de looneybits — https://looneybits.itch.io/2d-sport-cars — Creative Commons Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/). Protótipos, GT e turismo (`public/cars/proto-*.png`, `gt-*.png`, `touring-*.png`). Alterações: recorte, redução, recoloração da lataria nas cores da equipe e faixas de corrida desenhadas por cima. A atribuição também aparece na tela de entrada e na barra lateral do jogo.
+
 ## Fontes (SIL Open Font License, embutidas em `public/fonts/`)
 Kanit, Barlow, Barlow Semi Condensed, Black Ops One, Racing Sans One, Russo One, Bungee e Abril Fatface, baixadas do repositório google/fonts e reduzidas ao alfabeto latino.
 

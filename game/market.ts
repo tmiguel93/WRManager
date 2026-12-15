@@ -1,14 +1,15 @@
 import { RNG, clamp } from "./rng";
-import { cat, CATEGORIES } from "./data";
-import { makeAIContract, makeDriver, nid, ovr, salaryNorm, supplierPrice } from "./generate";
+import { cat, CATEGORIES, eqTier, familyOf, isEndurance, seatsFor } from "./data";
+import { makeAIContract, makeDriver, nid, ovr, salaryNorm, supplierFits, supplierPrice } from "./generate";
 import { getMods } from "./mods";
 import type { Contract, Driver, SponsorObjective, SponsorOffer, SuppliedPart, Team, World } from "./types";
 
-export function preferredTier(d: Driver) {
+export function preferredTier(d: Driver, family: "formula" | "endurance" = "formula") {
   const o = ovr(d);
-  let best = 10;
+  let best = family === "endurance" ? 20 : 10;
   let bestDist = 999;
   for (const c of CATEGORIES) {
+    if ((c.family || "formula") !== family) continue;
     const mid = (c.driverLevel[0] + c.driverLevel[1]) / 2;
     const dist = Math.abs(mid - o);
     if (dist < bestDist) {
@@ -33,8 +34,8 @@ export type DriverAvailability = { ok: true } | { ok: false; reason: string };
 export function availability(world: World, d: Driver, team: Team): DriverAvailability {
   if (d.retired) return { ok: false, reason: "Aposentado." };
   if (d.teamId === team.id) return { ok: true };
-  const pt = preferredTier(d);
-  if (team.tier > pt + 2) return { ok: false, reason: `Quer correr em categoria mais alta (nível ${cat(Math.max(1, pt)).short}).` };
+  const pt = preferredTier(d, familyOf(team.tier));
+  if (team.tier > pt + 2) return { ok: false, reason: `Quer correr em categoria mais alta (nível ${cat(pt).short}).` };
   if (d.age < 15) return { ok: false, reason: "Jovem demais para correr." };
   return { ok: true };
 }
@@ -85,7 +86,7 @@ export function evaluateOffer(world: World, d: Driver, team: Team, offer: Offer,
     reasons.push("acha a multa rescisória alta demais");
   }
   const repFactor = 1 + (team.reputation - d.reputation) / 220;
-  const tierPull = 1 + (preferredTier(d) - team.tier) * 0.04;
+  const tierPull = 1 + (preferredTier(d, familyOf(team.tier)) - team.tier) * 0.04;
   const moodF = (d.mood ?? 1);
   let score = (value / need) * repFactor * tierPull * (1 + mods.negotiation) * moodF;
   if (team.isPlayer) score *= 1 + (d.morale - 60) / 400;
@@ -121,6 +122,7 @@ export function money(k: number) {
 }
 
 export function addFinance(world: World, label: string, amount: number) {
+  if (!Number.isFinite(amount)) return; // nunca corromper o caixa do save
   world.player.money = Math.round((world.player.money + amount) * 10) / 10;
   world.player.finance.unshift({ year: world.year, week: world.week, label, amount: Math.round(amount) });
   if (world.player.finance.length > 160) world.player.finance.length = 160;
@@ -151,8 +153,9 @@ export function canNegotiate(world: World, d: Driver, team: Team): string | null
     if (d.contract && d.contract.untilYear > world.year + (world.week >= 47 ? 1 : 0)) return "Contrato ainda longe do fim. Renovação só no último ano.";
     return null;
   }
-  if (!window && team.driverIds.length >= 2) return "Fora da janela (dez–jan) só dá para contratar se houver vaga aberta.";
-  if (team.isPlayer && team.driverIds.length >= 2) return "Você já tem dois pilotos. Dispense um antes de contratar.";
+  const seats = seatsFor(team.tier);
+  if (!window && team.driverIds.length >= seats) return "Fora da janela (dez–jan) só dá para contratar se houver vaga aberta.";
+  if (team.isPlayer && team.driverIds.length >= seats) return `Você já tem ${seats} pilotos. Dispense um antes de contratar.`;
   const a = availability(world, d, team);
   if (!a.ok) return a.reason;
   return null;
@@ -220,14 +223,14 @@ export function genSponsorOffers(world: World, rng: RNG) {
   const mods = getMods(world);
   const scale = cat(team.tier).budgetScale;
   const taken = new Set([...p.sponsors.map((s) => s.sponsorId), ...p.sponsorOffers.map((o) => o.sponsorId)]);
-  const fitting = world.sponsors.filter((s) => !taken.has(s.id) && s.prestige <= team.reputation + 45 + (10 - team.tier) * 4);
+  const fitting = world.sponsors.filter((s) => !taken.has(s.id) && s.prestige <= team.reputation + 45 + (10 - eqTier(team.tier)) * 4);
   const n = 2 + Math.floor(p.facilities.commercial.level / 2) + rng.int(0, 2);
   const commercial = 1 + (p.facilities.commercial.level - 1) * 0.07;
   const media = team.driverIds.some((id) => world.drivers[id]?.traits.includes("Queridinho da Mídia")) ? 1.1 : 1;
   const out: SponsorOffer[] = [];
   for (const s of rng.shuffle(fitting.slice()).slice(0, n)) {
     const principal = rng.chance(0.4);
-    const baseV = scale * (principal ? rng.range(170, 300) : rng.range(45, 110)) * (0.8 + s.prestige / 200) * (1 + team.reputation / 150) * commercial * mods.sponsorValue * media;
+    const baseV = scale * (principal ? rng.range(170, 300) : rng.range(45, 110)) * (0.8 + s.prestige / 200) * (1 + team.reputation / 150) * commercial * mods.sponsorValue * media * (isEndurance(team.tier) ? 1.3 : 1);
     const objectives: SponsorObjective[] = [];
     const kinds = rng.shuffle(["champPos", "podium", "win", "points", "finishBoth"] as SponsorObjective["kind"][]).slice(0, rng.int(1, 2));
     for (const k of kinds) {
@@ -304,7 +307,7 @@ export function acceptSponsor(world: World, offerId: string) {
 
 export function availableSuppliers(world: World, part: SuppliedPart) {
   const tier = world.teams[world.player.teamId].tier;
-  return world.suppliers.filter((s) => s.part === part && s.minTier <= tier && s.maxTier >= tier);
+  return world.suppliers.filter((s) => s.part === part && supplierFits(s, tier));
 }
 
 export function haggleSupplier(world: World, supplierId: string, rng: RNG) {
@@ -336,14 +339,14 @@ export function signSupplier(world: World, supplierId: string, years: number) {
 // ——— IA preenche vagas ———
 
 export function aiFillSeats(world: World, rng: RNG, aggressive = false) {
-  const teams = Object.values(world.teams).filter((t) => !t.isPlayer && t.driverIds.length < 2);
+  const teams = Object.values(world.teams).filter((t) => !t.isPlayer && t.driverIds.length < seatsFor(t.tier));
   const free = Object.values(world.drivers).filter((d) => !d.teamId && !d.retired && !d.academy && d.age >= 15);
   rng.shuffle(teams);
   for (const t of teams) {
     if (!aggressive && rng.chance(0.55)) continue;
-    while (t.driverIds.length < 2) {
+    while (t.driverIds.length < seatsFor(t.tier)) {
       const candidates = free
-        .filter((d) => !d.teamId && Math.abs(preferredTier(d) - t.tier) <= 1)
+        .filter((d) => !d.teamId && Math.abs(preferredTier(d, familyOf(t.tier)) - t.tier) <= 1)
         .sort((a, b) => ovr(b) - ovr(a));
       let d = candidates[rng.int(0, Math.min(3, candidates.length - 1))];
       if (!d) {

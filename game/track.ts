@@ -4,7 +4,7 @@
 import { RNG } from "./rng";
 
 export type P = { x: number; y: number };
-export type TrackKind = "rápida" | "travada" | "mista" | "rua";
+export type TrackKind = "rápida" | "travada" | "mista" | "rua" | "endurance";
 
 export interface Corner {
   from: number; // índice de amostra
@@ -69,10 +69,13 @@ const PROFILE: Record<TrackKind, { n: [number, number]; disp: number; r: [number
   mista: { n: [9, 13], disp: 0.36, r: [20, 85], mid: 130 },
   travada: { n: [11, 15], disp: 0.46, r: [14, 52], mid: 105 },
   rua: { n: [8, 11], disp: 0.3, r: [9, 22], mid: 120 },
+  endurance: { n: [14, 20], disp: 0.32, r: [22, 120], mid: 200 },
 };
+const worldOf = (kind: TrackKind) => (kind === "endurance" ? { W: 1800, H: 1116 } : { W: TW, H: TH });
 
 function controlPolygon(rng: RNG, kind: TrackKind): P[] {
   const pr = PROFILE[kind];
+  const { W: TW, H: TH } = worldOf(kind);
   const n = rng.int(pr.n[0], pr.n[1]);
   const raw: P[] = [];
   for (let i = 0; i < n; i++) raw.push({ x: rng.range(0.06, 0.94) * TW, y: rng.range(0.08, 0.92) * TH });
@@ -253,6 +256,8 @@ export function buildTrack(seed: number, kind: TrackKind): TrackGeo {
   const hit = cache.get(key);
   if (hit) return hit;
   let raw: P[] | null = null;
+  const { W: TW, H: TH } = worldOf(kind);
+  const big = kind === "endurance";
   for (let attempt = 0; attempt < 80 && !raw; attempt++) {
     const rng = new RNG(seed * 31 + attempt * 7919);
     const poly = controlPolygon(rng, kind);
@@ -274,7 +279,7 @@ export function buildTrack(seed: number, kind: TrackKind): TrackGeo {
     const oy = (TH - (maxY - minY) * sc) / 2;
     const norm2 = r.map((p) => ({ x: ox + (p.x - minX) * sc, y: oy + (p.y - minY) * sc }));
     const { pts, total } = resample(norm2, N);
-    if (total < 1500 || tooClose(pts, 46)) continue;
+    if (total < (big ? 3600 : 1500) || tooClose(pts, 46)) continue;
     raw = norm2;
   }
   if (!raw) {
@@ -285,30 +290,32 @@ export function buildTrack(seed: number, kind: TrackKind): TrackGeo {
       raw.push({ x: TW / 2 + Math.cos(a) * 380, y: TH / 2 + Math.sin(a) * 200 });
     }
   }
-  const { pts, total } = resample(raw, N);
+  const NN = big ? 1600 : N;
+  const { pts, total } = resample(raw, NN);
+  const N3 = NN;
   // garante sentido anti-horário na tela (normal à esquerda aponta para dentro)
   let area = 0;
-  for (let i = 0; i < N; i++) area += cross(pts[i], pts[(i + 1) % N]);
+  for (let i = 0; i < N3; i++) area += cross(pts[i], pts[(i + 1) % N3]);
   if (area < 0) pts.reverse();
 
   const tan: P[] = [];
   const nrm: P[] = [];
-  for (let i = 0; i < N; i++) {
-    const t = norm(sub(pts[(i + 1) % N], pts[(i - 1 + N) % N]));
+  for (let i = 0; i < N3; i++) {
+    const t = norm(sub(pts[(i + 1) % N3], pts[(i - 1 + N3) % N3]));
     tan.push(t);
     nrm.push({ x: t.y, y: -t.x });
   }
-  const step = total / N;
+  const step = total / N3;
   const curv: number[] = [];
-  for (let i = 0; i < N; i++) {
-    const a = tan[(i - 2 + N) % N];
-    const b = tan[(i + 2) % N];
+  for (let i = 0; i < N3; i++) {
+    const a = tan[(i - 2 + N3) % N3];
+    const b = tan[(i + 2) % N3];
     curv.push(cross(a, b) / (4 * step));
   }
   // suaviza curvatura
   const cs = curv.map((_, i) => {
     let s = 0;
-    for (let k = -3; k <= 3; k++) s += curv[(i + k + N) % N];
+    for (let k = -3; k <= 3; k++) s += curv[(i + k + N3) % N3];
     return s / 7;
   });
 
@@ -317,32 +324,32 @@ export function buildTrack(seed: number, kind: TrackKind): TrackGeo {
   let i0 = -1;
   const straightK = 0.0025;
   const startScan = cs.findIndex((c) => Math.abs(c) > straightK);
-  for (let k = 0; k <= N; k++) {
-    const i = (startScan + k) % N;
+  for (let k = 0; k <= N3; k++) {
+    const i = (startScan + k) % N3;
     const isS = Math.abs(cs[i]) < straightK;
     if (isS && i0 < 0) i0 = k;
-    if ((!isS || k === N) && i0 >= 0) {
+    if ((!isS || k === N3) && i0 >= 0) {
       const l = k - i0;
-      if (l > best.l) best = { from: (startScan + i0) % N, to: (startScan + k - 1) % N, l };
+      if (l > best.l) best = { from: (startScan + i0) % N3, to: (startScan + k - 1) % N3, l };
       i0 = -1;
     }
   }
-  const startIdx = (best.from + Math.floor(best.l * 0.62)) % N;
+  const startIdx = (best.from + Math.floor(best.l * 0.62)) % N3;
 
   // curvas
   const corners: Corner[] = [];
   let inC = -1;
-  for (let k = 0; k <= N; k++) {
-    const i = (startScan + k) % N;
+  for (let k = 0; k <= N3; k++) {
+    const i = (startScan + k) % N3;
     const isC = Math.abs(cs[i]) > 0.006;
     if (isC && inC < 0) inC = k;
-    if ((!isC || k === N) && inC >= 0) {
-      const from = (startScan + inC) % N;
-      const to = (startScan + k - 1) % N;
+    if ((!isC || k === N3) && inC >= 0) {
+      const from = (startScan + inC) % N3;
+      const to = (startScan + k - 1) % N3;
       let apex = from;
       let mx = 0;
       for (let q = inC; q < k; q++) {
-        const ii = (startScan + q) % N;
+        const ii = (startScan + q) % N3;
         if (Math.abs(cs[ii]) > mx) {
           mx = Math.abs(cs[ii]);
           apex = ii;
@@ -357,7 +364,7 @@ export function buildTrack(seed: number, kind: TrackKind): TrackGeo {
     cx += p.x;
     cy += p.y;
   }
-  const centroid = { x: cx / N, y: cy / N };
+  const centroid = { x: cx / N3, y: cy / N3 };
   const sp = pts[startIdx];
   const pitSide: 1 | -1 = dot(sub(centroid, sp), nrm[startIdx]) > 0 ? 1 : -1;
   const geo: TrackGeo = {
@@ -370,7 +377,7 @@ export function buildTrack(seed: number, kind: TrackKind): TrackGeo {
     len: total,
     width: 20,
     startIdx,
-    sectors: [(startIdx + Math.floor(N / 3)) % N, (startIdx + Math.floor((2 * N) / 3)) % N],
+    sectors: [(startIdx + Math.floor(N3 / 3)) % N3, (startIdx + Math.floor((2 * N3) / 3)) % N3],
     corners,
     straight: { from: best.from, to: best.to },
     pitSide,

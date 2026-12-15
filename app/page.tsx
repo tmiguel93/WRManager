@@ -110,6 +110,7 @@ export default function Landing() {
           <p className="muted" style={{ fontSize: 13, marginTop: 14 }}>
             Sua carreira fica salva na nuvem e continua de qualquer navegador.
           </p>
+          <p className="credit"><a href="https://looneybits.itch.io/2d-race-cars" target="_blank" rel="noreferrer">Carros: looneybits</a> (2D Race Cars, CC0; <a href="https://looneybits.itch.io/2d-sport-cars" target="_blank" rel="noreferrer">2D Sport Cars</a>, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a>, recoloridos)</p>
         </form>
       </section>
     </main>

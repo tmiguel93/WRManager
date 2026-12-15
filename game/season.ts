@@ -1,8 +1,10 @@
 import { RNG, clamp } from "./rng";
 import {
+  ENDURANCE_WEEKS,
+  baseTier, eqTier, familyOf, isEndurance, seatsFor, topTier,
   cat, CHAMP_PRIZE, FACILITIES, isWindow, POINTS, RACE_PRIZE, RULE_POOL, SEASON_END_WEEK, TRAITS, VOTE_WEEK,
 } from "./data";
-import { makeCalendar, makeDriver, ovr, supplierRel, SKILLS } from "./generate";
+import { makeCalendar, makeDriver, ovr, supplierFits, supplierRel, SKILLS } from "./generate";
 import { addFinance, aiFillSeats, genSponsorOffers, money, pushNews } from "./market";
 import { getMods } from "./mods";
 import { carRating, driverNorm, raceRows, weightsFor, type RaceState } from "./sim";
@@ -41,9 +43,11 @@ export function blockers(w: World): string[] {
   const race = currentRace(w);
   if (race !== null) out.push("Há uma corrida nesta semana. Dispute ou simule o fim de semana.");
   if (w.player.promotionOffer) out.push("Responda ao convite de promoção de categoria.");
+  if (w.player.familyOffer) out.push("Responda ao convite para mudar de modalidade.");
   if (w.week === VOTE_WEEK && !w.rules.voted) out.push("Vote no regulamento da temporada.");
   if (w.week === 5) {
-    if (t.driverIds.length < 2) out.push(`Contrate ${2 - t.driverIds.length} piloto(s) antes da primeira etapa.`);
+    const seats = seatsFor(t.tier);
+    if (t.driverIds.length < seats) out.push(`Contrate ${seats - t.driverIds.length} piloto(s) antes da primeira etapa.`);
     const miss = SUPPLIED.filter((p) => !w.player.suppliers[p]);
     if (miss.length) out.push(`Feche contrato de fornecimento: ${miss.map((p) => ({ engine: "motor", gearbox: "câmbio", clutch: "embreagem", fuel: "combustível" })[p]).join(", ")}.`);
   }
@@ -360,35 +364,41 @@ export function applyRace(w: World, st: RaceState) {
   if (ev.pole && w.drivers[ev.pole]) w.drivers[ev.pole].stats.poles += 1;
 
   let finishedBoth = 0;
-  for (const r of rows) {
-    const d = w.drivers[r.driverId];
+  // no endurance só a classe do jogador conta aqui; as outras classes são simuladas no fim da temporada
+  const counted = rows.filter((r) => r.cls == null || r.cls === team.tier);
+  for (const r of counted) {
     const t = w.teams[r.teamId];
-    d.stats.races += 1;
-    d.stats.points += r.points;
-    d.season.points += r.points;
+    const crew = (r.crew || [r.driverId]).map((id) => w.drivers[id]).filter(Boolean);
+    const d = w.drivers[r.driverId];
     t.season.points += r.points;
-    if (r.pos === 1) {
-      d.stats.wins += 1;
-      d.season.wins += 1;
-      t.season.wins += 1;
-      if (st.wet) d.stats.wetWins += 1;
+    if (r.pos === 1) t.season.wins += 1;
+    if (r.pos >= 1 && r.pos <= 3) t.season.podiums += 1;
+    for (const m of crew) {
+      m.stats.races += 1;
+      m.stats.points += r.points;
+      m.season.points += r.points;
+      if (r.pos === 1) {
+        m.stats.wins += 1;
+        m.season.wins += 1;
+        if (st.wet) m.stats.wetWins += 1;
+      }
+      if (r.pos >= 1 && r.pos <= 3) {
+        m.stats.podiums += 1;
+        m.season.podiums += 1;
+      }
+      if (r.pos && (!m.season.best || r.pos < m.season.best)) m.season.best = r.pos;
     }
-    if (r.pos >= 1 && r.pos <= 3) {
-      d.stats.podiums += 1;
-      d.season.podiums += 1;
-      t.season.podiums += 1;
-    }
-    if (r.pos && (!d.season.best || r.pos < d.season.best)) d.season.best = r.pos;
     if (t.isPlayer) {
-      if (r.pos) finishedBoth += 1;
+      if (r.pos) finishedBoth += r.crew ? 2 : 1;
       // prêmio
-      if (r.pos && r.pos <= 10) addFinance(w, `Premiação ${ordinal(r.pos)} lugar`, RACE_PRIZE[r.pos - 1] * scale * mods.prize);
+      if (r.pos && r.pos <= 10) addFinance(w, `Premiação ${ordinal(r.pos)} lugar`, RACE_PRIZE[r.pos - 1] * scale * mods.prize * (r.crew ? 2.6 : 1));
       // bônus contratuais
-      const c = d.contract;
-      if (c) {
-        if (r.pos === 1 && c.winBonus) addFinance(w, `Bônus de vitória: ${d.last}`, -c.winBonus);
-        if (r.pos >= 1 && r.pos <= 3 && c.podiumBonus) addFinance(w, `Bônus de pódio: ${d.last}`, -c.podiumBonus);
-        if (r.points && c.pointsBonus) addFinance(w, `Bônus por pontos: ${d.last}`, -c.pointsBonus * r.points);
+      for (const m of crew) {
+        const c = m.contract;
+        if (!c) continue;
+        if (r.pos === 1 && c.winBonus) addFinance(w, `Bônus de vitória: ${m.last}`, -c.winBonus);
+        if (r.pos >= 1 && r.pos <= 3 && c.podiumBonus) addFinance(w, `Bônus de pódio: ${m.last}`, -c.podiumBonus);
+        if (r.points && c.pointsBonus) addFinance(w, `Bônus por pontos: ${m.last}`, -c.pointsBonus * r.points);
       }
       // patrocínio
       for (const s of p.sponsors) {
@@ -403,8 +413,9 @@ export function applyRace(w: World, st: RaceState) {
       // moral
       const expectedPos = 10 - (team.reputation / 12);
       const delta = r.pos ? (expectedPos - r.pos) * 1.2 : -6;
-      d.morale = clamp(Math.round(d.morale + delta + mods.morale * 0.2), 5, 100);
+      for (const m of crew) m.morale = clamp(Math.round(m.morale + delta + mods.morale * 0.2), 5, 100);
     }
+    void d;
   }
   if (finishedBoth === 2) {
     for (const s of p.sponsors)
@@ -414,16 +425,17 @@ export function applyRace(w: World, st: RaceState) {
           s.earned += o.bonus;
         }
   }
-  const win = rows[0];
+  const win = counted.find((r) => r.pos === 1) || counted[0];
   const wd = w.drivers[win.driverId];
   const track = w.tracks.find((t) => t.id === ev.trackId)!;
-  const mine = rows.filter((r) => r.teamId === team.id);
+  const mine = counted.filter((r) => r.teamId === team.id);
   const best = mine.filter((r) => r.pos).sort((a, b) => a.pos - b.pos)[0];
+  const crewName = (r: typeof win) => (r.crew ? r.crew.map((id) => w.drivers[id]?.last).join("/") : `${w.drivers[r.driverId].first} ${w.drivers[r.driverId].last}`);
   pushNews(
     w,
-    `${track.country}: vitória de ${wd.first} ${wd.last}`,
+    `${track.country}: vitória de ${win.crew ? crewName(win) : `${wd.first} ${wd.last}`}`,
     best && best.pos <= 3 ? "good" : best ? "info" : "bad",
-    mine.map((r) => `${w.drivers[r.driverId].last}: ${r.pos ? ordinal(r.pos) : "abandono (" + r.dnf + ")"}`).join(" · "),
+    mine.map((r) => `${r.crew ? crewName(r) : w.drivers[r.driverId].last}: ${r.pos ? ordinal(r.pos) : "abandono (" + r.dnf + ")"}`).join(" · "),
   );
   return rows;
 }
@@ -447,35 +459,40 @@ export function teamStandings(w: World, tier: number) {
 // ——— Fim de temporada ———
 function simulateOtherTiers(w: World, rng: RNG) {
   const pt = playerTeam(w).tier;
-  for (let tier = 1; tier <= 10; tier++) {
+  const racedWith = new Set([pt, ...(cat(pt).companions || [])]);
+  for (let tier = 1; tier <= 20; tier++) {
     if (tier === pt) continue;
+    void racedWith;
     const teams = Object.values(w.teams).filter((t) => t.tier === tier);
-    const entries: { d: Driver; t: Team; s: number }[] = [];
+    const entries: { d: Driver; crew: Driver[]; t: Team; s: number }[] = [];
     for (const t of teams) {
       const car = Object.values(t.parts).reduce((a, b) => a + b, 0) / 8;
-      for (const id of t.driverIds) {
-        const d = w.drivers[id];
-        if (d) entries.push({ d, t, s: car * 0.55 + driverNorm(d, tier, false) * 0.45 });
-      }
+      const ds = t.driverIds.map((id) => w.drivers[id]).filter(Boolean);
+      if (isEndurance(tier)) {
+        if (ds.length) entries.push({ d: ds[0], crew: ds, t, s: car * 0.55 + (ds.reduce((a, d) => a + driverNorm(d, tier, false), 0) / ds.length) * 0.45 });
+      } else for (const d of ds) entries.push({ d, crew: [d], t, s: car * 0.55 + driverNorm(d, tier, false) * 0.45 });
     }
-    for (let r = 0; r < 12; r++) {
+    const rounds = isEndurance(tier) ? ENDURANCE_WEEKS.length : 12;
+    for (let r = 0; r < rounds; r++) {
       const res = entries
         .map((e) => ({ e, v: e.s + rng.gauss(0, 7) - (rng.chance(0.07) ? 100 : 0) }))
         .sort((a, b) => b.v - a.v);
       res.forEach((x, i) => {
         const pts = x.v < -20 ? 0 : POINTS[i] || 0;
-        x.e.d.season.points += pts;
         x.e.t.season.points += pts;
-        x.e.d.stats.points += pts;
-        x.e.d.stats.races += 1;
-        if (i === 0 && x.v > -20) {
-          x.e.d.stats.wins += 1;
-          x.e.d.season.wins += 1;
-          x.e.t.season.wins += 1;
-        }
-        if (i < 3 && x.v > -20) {
-          x.e.d.stats.podiums += 1;
-          x.e.d.season.podiums += 1;
+        if (i === 0 && x.v > -20) x.e.t.season.wins += 1;
+        for (const d of x.e.crew) {
+          d.season.points += pts;
+          d.stats.points += pts;
+          d.stats.races += 1;
+          if (i === 0 && x.v > -20) {
+            d.stats.wins += 1;
+            d.season.wins += 1;
+          }
+          if (i < 3 && x.v > -20) {
+            d.stats.podiums += 1;
+            d.season.podiums += 1;
+          }
         }
       });
     }
@@ -490,7 +507,7 @@ function seasonEnd(w: World, rng: RNG) {
   w.phase = "offseason";
   simulateOtherTiers(w, rng);
 
-  for (let tier = 1; tier <= 10; tier++) {
+  for (let tier = 1; tier <= 20; tier++) {
     const ds = driverStandings(w, tier);
     const ts = teamStandings(w, tier);
     if (ds[0]) {
@@ -509,7 +526,7 @@ function seasonEnd(w: World, rng: RNG) {
 
   const ts = teamStandings(w, team.tier);
   const pos = ts.findIndex((t) => t.id === team.id) + 1;
-  addFinance(w, `Premiação do campeonato (${ordinal(pos)})`, CHAMP_PRIZE[pos - 1] * scale * mods.prize);
+  addFinance(w, `Premiação do campeonato (${ordinal(pos)})`, (CHAMP_PRIZE[pos - 1] ?? 80) * scale * mods.prize);
   for (const s of p.sponsors) {
     for (const o of s.objectives) {
       const sp = w.sponsors.find((x) => x.id === s.sponsorId)!;
@@ -525,9 +542,18 @@ function seasonEnd(w: World, rng: RNG) {
   }
   const champ = driverStandings(w, team.tier)[0];
   pushNews(w, `Temporada encerrada: ${team.name} termina em ${ordinal(pos)}`, pos <= 3 ? "good" : "info", champ ? `Campeão de pilotos: ${champ.first} ${champ.last}.` : undefined);
-  if (pos <= 3 && team.tier > 1) {
+  if (pos <= 3 && team.tier !== topTier(team.tier)) {
     p.promotionOffer = team.tier - 1;
-    pushNews(w, `Convite para a ${cat(team.tier - 1).name}!`, "good", "Aceite para subir de categoria na próxima temporada.");
+    pushNews(w, `Convite para a ${cat(team.tier - 1).name}!`, "good", "Você pode subir ou ficar mais um ano na categoria atual.");
+  }
+  // convite para mudar de modalidade (fórmula ↔ endurance), por reputação
+  const e = Math.min(10, eqTier(team.tier) + 1);
+  const target = isEndurance(team.tier) ? e : e + 10;
+  // saves antigos não têm a outra modalidade no mundo: sem convite
+  const worldHas = Object.values(w.teams).some((t) => t.tier === target) && (target <= 10 || w.tracks.some((t) => t.kind === "endurance"));
+  if (team.reputation >= 30 && !p.promotionOffer && worldHas) {
+    p.familyOffer = target;
+    pushNews(w, `Convite da ${cat(target).name}`, "info", isEndurance(team.tier) ? "Uma vaga nos monopostos está aberta para a sua equipe." : "Organizadores do endurance querem a sua equipe: 3 pilotos por carro e provas de várias horas.");
   }
   p.seasonsPlayed += 1;
 
@@ -585,7 +611,7 @@ function evolveDrivers(w: World, rng: RNG) {
   // novos talentos entram pela base
   const total = Object.values(retiredByTier).reduce((a, b) => a + b, 0);
   for (let i = 0; i < total + 6; i++) {
-    const tier = rng.pick([10, 10, 9, 9, 8, 7, 6, 5, 4, 3]);
+    const tier = rng.pick([10, 10, 9, 9, 8, 7, 6, 5, 4, 3, 20, 20, 19, 18, 17, 16]);
     const d = makeDriver(w, rng, tier, { age: rng.int(16, 21) });
     w.drivers[d.id] = d;
   }
@@ -641,7 +667,7 @@ export function answerPromotion(w: World, accept: boolean) {
   for (const k of SUPPLIED) {
     const d = p.suppliers[k];
     const s = d && w.suppliers.find((x) => x.id === d.supplierId);
-    if (s && (s.minTier > target || s.maxTier < target)) {
+    if (s && !supplierFits(s, target)) {
       delete p.suppliers[k];
       pushNews(w, `${s.name} não atende a nova categoria`, "bad", "Escolha outro fornecedor na janela.");
     }
@@ -652,7 +678,7 @@ export function answerPromotion(w: World, accept: boolean) {
 
 export function hint(w: World) {
   const t = playerTeam(w);
-  return `${cat(t.tier).name} · ${t.driverIds.length}/2 pilotos · ${money(w.player.money)}`;
+  return `${cat(t.tier).name} · ${t.driverIds.length}/${seatsFor(t.tier)} pilotos · ${money(w.player.money)}`;
 }
 
 export { TRAITS };
@@ -661,6 +687,55 @@ export function initWorld(w: World) {
   const rng = rngFor(w, 77);
   openWindow(w, rng);
   w.news = [];
-  pushNews(w, `Bem-vindo, ${w.player.manager}`, "info", "A janela de negociações está aberta. Contrate dois pilotos, feche os quatro fornecedores e busque patrocinadores antes da primeira etapa, em fevereiro.");
+  pushNews(w, `Bem-vindo, ${w.player.manager}`, "info", `A janela de negociações está aberta. Contrate ${seatsFor(playerTeam(w).tier) === 3 ? "três pilotos para o carro" : "dois pilotos"}, feche os quatro fornecedores e busque patrocinadores antes da primeira etapa, em fevereiro.`);
   return w;
+}
+
+// ——— Mudança de modalidade ———
+export function answerFamily(w: World, accept: boolean) {
+  const p = w.player;
+  const target = p.familyOffer;
+  p.familyOffer = null;
+  if (!target || !accept) {
+    if (target) pushNews(w, "Convite de mudança de modalidade recusado.", "info");
+    return;
+  }
+  const team = playerTeam(w);
+  const old = team.tier;
+  const swap = teamStandings(w, target).slice(-1)[0];
+  if (swap) {
+    swap.tier = old;
+    // ajusta o número de pilotos da equipe que trocou de lugar
+    while (swap.driverIds.length > seatsFor(old)) {
+      const id = swap.driverIds.pop()!;
+      const d = w.drivers[id];
+      if (d) {
+        d.teamId = null;
+        d.contract = null;
+      }
+    }
+  }
+  team.tier = target;
+  for (const k of IN_HOUSE) team.parts[k] = clamp(Math.round(team.parts[k] * 0.85), 10, 99);
+  // fórmula usa 2 pilotos: libera o de menor nível sem custo
+  while (team.driverIds.length > seatsFor(target)) {
+    const worst = team.driverIds.map((id) => w.drivers[id]).sort((a, b) => ovr(a) - ovr(b))[0];
+    team.driverIds = team.driverIds.filter((x) => x !== worst.id);
+    worst.teamId = null;
+    worst.contract = null;
+    pushNews(w, `${worst.first} ${worst.last} deixa a equipe em comum acordo`, "info", "Os monopostos só têm dois carros.");
+  }
+  for (const k of SUPPLIED) {
+    const d = p.suppliers[k];
+    const s = d && w.suppliers.find((x) => x.id === d.supplierId);
+    if (s && !supplierFits(s, target)) delete p.suppliers[k];
+  }
+  syncSuppliedParts(w);
+  pushNews(
+    w,
+    `${team.name} agora disputa a ${cat(target).name}!`,
+    "good",
+    familyOf(target) === "endurance" ? "Contrate o terceiro piloto na janela. Cada carro tem 3 pilotos que se revezam." : "Monopostos: dois carros, um piloto em cada.",
+  );
+  void baseTier;
 }

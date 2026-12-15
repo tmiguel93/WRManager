@@ -1,10 +1,10 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { cat, weekLabel } from "@/game/data";
+import { cat, isEndurance, weekLabel } from "@/game/data";
 import { lapsFor } from "@/game/generate";
 import { money } from "@/game/market";
 import { applyRace, playerTeam } from "@/game/season";
-import { COMPOUND, forecast, fmtLap, qualify, simulateWhole, startRace, stepLap, tyreLife, type Compound, type RaceState } from "@/game/sim";
+import { classPos, COMPOUND, forecast, fmtLap, nextDriver, qualify, raceClock, simulateWhole, startRace, stepLap, tyreLife, type CarState, type Compound, type RaceState } from "@/game/sim";
 import type { Strategy } from "@/game/types";
 import { useGame } from "./ctx";
 import RaceCanvas, { type RaceView } from "./RaceCanvas";
@@ -12,7 +12,33 @@ import TrackCanvas from "./TrackCanvas";
 import { Nat, Seg, TeamLogo } from "./ui";
 
 type Stage = "briefing" | "quali" | "strategy" | "race" | "done";
-const SPEEDS = { "1": 1500, "3": 520, "8": 190 } as const;
+// 1× = 1,5× o tempo real (fórmula); no endurance 1× cabe em 45 min a 2 h, conforme a categoria
+const SPEED_MULT = { "1": 1.5, "2": 3, "4": 6 } as const;
+type Speed = keyof typeof SPEED_MULT;
+function lapMsFor(st: RaceState | null, speed: Speed) {
+  if (!st) return 1500;
+  if (st.endurance) return (((st.minutes1x || 60) * 60000) / st.laps) * (1.5 / SPEED_MULT[speed]);
+  return (st.baseLap * 1000) / SPEED_MULT[speed];
+}
+/** Hora do dia e escuridão (0..1) durante uma prova longa. */
+function dayClock(st: RaceState) {
+  const { now, total } = raceClock(st);
+  const startH = total >= 12 ? 15 : total >= 6 ? 16 : 17;
+  const h = (startH + now) % 24;
+  const dark = h >= 20 || h < 5 ? 1 : h >= 18.5 ? (h - 18.5) / 1.5 : h < 6.5 ? 1 - (h - 5) / 1.5 : 0;
+  return { now, total, h, dark };
+}
+const hhmm = (h: number) => `${String(Math.floor(h)).padStart(2, "0")}:${String(Math.floor((h % 1) * 60)).padStart(2, "0")}`;
+
+function Bar({ v, label, tone }: { v: number; label: string; tone?: string }) {
+  const pct = Math.max(0, Math.min(100, Math.round(v * 100)));
+  return (
+    <div className="ebar" title={`${label}: ${pct}%`}>
+      <span className="dim">{label}</span>
+      <div className="wear"><i style={{ width: `${pct}%`, background: tone || (pct > 85 ? "var(--red)" : pct > 65 ? "var(--amber)" : "var(--green)") }} /></div>
+    </div>
+  );
+}
 
 function TyreDot({ c }: { c: Compound }) {
   return (
@@ -43,17 +69,21 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
   const track = world.tracks.find((t) => t.id === ev.trackId)!;
   const fc = useMemo(() => forecast(world, eventIndex), [world, eventIndex]);
   const laps = lapsFor(track, team.tier);
-  const mine = team.driverIds.map((id) => world.drivers[id]);
+  const mine = team.driverIds.map((id) => world.drivers[id]).filter(Boolean);
+  const endu = isEndurance(team.tier);
+  const ccat = cat(team.tier);
+  // no endurance um carro, identificado pelo primeiro piloto da tripulação
+  const units = endu ? mine.slice(0, 1) : mine;
   const [stage, setStage] = useState<Stage>("briefing");
   const [risk, setRisk] = useState<Record<string, "seguro" | "normal" | "ataque">>({});
   const [quali, setQuali] = useState<{ driverId: string; time: number }[]>([]);
   const [strat, setStrat] = useState<Record<string, Strategy>>(() => {
     const o: Record<string, Strategy> = {};
-    for (const d of mine) o[d.id] = { startTyre: "médio", stops: 1, pace: "normal" };
+    for (const d of mine) o[d.id] = { startTyre: "médio", stops: 1, pace: "normal", startDriver: 0, doubleStint: false };
     return o;
   });
   const [st, setSt] = useState<RaceState | null>(null);
-  const [speed, setSpeed] = useState<keyof typeof SPEEDS>("3");
+  const [speed, setSpeed] = useState<Speed>("1");
   const [paused, setPaused] = useState(false);
   const [lightsOn, setLightsOn] = useState(0);
   const [lightsOut, setLightsOut] = useState(false);
@@ -63,8 +93,11 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
   const stRef = useRef<RaceState | null>(null);
   const worldRef = useRef(world);
   worldRef.current = world;
-  const view = useRef<RaceView>({ st: null, lapMs: SPEEDS["3"], paused: false, lapStart: 0, follow: null, lights: true, celebrate: null });
-  view.current.lapMs = SPEEDS[speed];
+  const view = useRef<RaceView>({ st: null, lapMs: 1500, paused: false, lapStart: 0, follow: null, lights: true, celebrate: null, night: 0 });
+  const lapMs = lapMsFor(st, speed);
+  view.current.lapMs = lapMs;
+  const clock = st?.endurance ? dayClock(st) : null;
+  view.current.night = clock ? clock.dark : 0;
   view.current.paused = paused;
   view.current.follow = follow === "all" ? null : follow;
   const trackMemo = useMemo(() => ({ id: track.id, kind: track.kind, seed: track.seed }), [track.id, track.kind, track.seed]);
@@ -79,9 +112,24 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
       view.current.lapStart = performance.now();
       view.current.st = cur;
       setSt({ ...cur });
-    }, SPEEDS[speed]);
+    }, lapMsFor(stRef.current, speed));
     return () => clearInterval(id);
   }, [stage, paused, speed, racing]);
+
+  // atalho de teste (só em desenvolvimento): window.__race.step(n) avança n voltas
+  useEffect(() => {
+    if (process.env.NODE_ENV === "production") return;
+    (window as any).__race = {
+      step: (n: number) => {
+        const cur = stRef.current;
+        if (!cur) return;
+        for (let i = 0; i < n && !cur.finished; i++) stepLap(worldRef.current, cur);
+        view.current.lapStart = performance.now();
+        view.current.st = cur;
+        setSt({ ...cur });
+      },
+    };
+  }, []);
 
   // semáforo
   useEffect(() => {
@@ -130,7 +178,7 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
       applyRace(w, state);
       return w.player.money;
     });
-    const podium = state.cars.some((c) => c.player && !c.dnf && c.pos <= 3);
+    const podium = state.cars.some((c) => c.player && !c.dnf && (state.endurance ? classPos(state, c) : c.pos) <= 3);
     view.current.celebrate = podium ? [team.colors.primary, team.colors.secondary, team.colors.accent, "#ffffff"] : null;
     setSummary({ moneyBefore: before, moneyAfter: after });
     setStage("done");
@@ -146,7 +194,7 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
     finish(s);
   }
 
-  function order(driverId: string, patch: Partial<RaceState["cars"][number]>) {
+  function order(driverId: string, patch: Partial<CarState>) {
     const cur = stRef.current;
     if (!cur) return;
     const c = cur.cars.find((x) => x.driverId === driverId);
@@ -160,18 +208,25 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
     return dd ? `${dd.first[0]}. ${dd.last}` : "?";
   };
 
-  const sorted = st ? st.cars.slice().sort((a, b) => a.pos - b.pos) : [];
-  const leader = sorted[0];
+  const clsOrder = (c: CarState) => (st?.classes ? (cat(c.cls!).classFactor || 1) : 0);
+  // endurance: torre agrupada por classe (mais rápida primeiro), abandonos no fim de cada classe
+  const sorted = st ? st.cars.slice().sort((a, b) => clsOrder(a) - clsOrder(b) || Number(!!a.dnf) - Number(!!b.dnf) || a.pos - b.pos) : [];
+  const leader = st ? st.cars.reduce((a, c) => (c.pos < a.pos ? c : a), st.cars[0]) : undefined!;
+  // pódio: no endurance, da classe do jogador
+  const podiumCars = st?.endurance ? st.cars.filter((c) => c.cls === st.tier && !c.dnf).sort((a, b) => a.total - b.total) : sorted;
+  const crewNames = (c: CarState) => (c.crew || [c.driverId]).map((id) => world.drivers[id]?.last || "?").join(" / ");
+  const carNo = (c: CarState) => `#${c.grid}`;
+  const clsLeader = (c: CarState) => st!.cars.filter((x) => x.cls === c.cls && !x.dnf).reduce((a, x) => (x.total < a.total ? x : a), c);
 
   return (
     <div className="race" role="dialog" aria-modal="true" aria-label={`Fim de semana em ${track.country}`}>
       <div className="livery" />
       <header className="race-head">
         <div>
-          <div className="muted" style={{ fontSize: 13 }}>Etapa {ev.round} · {weekLabel(ev.week)} · {cat(team.tier).name}</div>
-          <h2><Nat code={track.nat} /> GP de {track.country}</h2>
+          <div className="muted" style={{ fontSize: 13 }}>Etapa {ev.round} · {weekLabel(ev.week)} · {ccat.name}</div>
+          <h2><Nat code={track.nat} /> {endu ? `${ccat.hours} Horas de ${track.country}` : `GP de ${track.country}`}</h2>
         </div>
-        <div className="muted" style={{ fontSize: 14 }}>{track.name} · {track.kind} · {laps} voltas</div>
+        <div className="muted" style={{ fontSize: 14 }}>{track.name} · {endu ? `${track.km ?? ""} km · ${laps} voltas · 3 pilotos por carro` : `${track.kind} · ${laps} voltas`}</div>
         <div className="chip" style={{ borderColor: fc.wet ? "var(--blue)" : "var(--line)" }}>{fc.wet ? "Chuva" : "Seco"} · previsão {fc.chance}%</div>
         <span style={{ flex: 1 }} />
         {stage !== "race" && stage !== "done" && <button className="btn" onClick={simulateAll}>Simular sem assistir</button>}
@@ -184,7 +239,7 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
           <section className="trackbox">
             <TrackCanvas track={trackMemo} wet={fc.wet} label={`Traçado de ${track.name}`} />
             <div className="trackfacts">
-              <span>{track.kind === "rápida" ? "Motor pesa mais" : track.kind === "travada" ? "Chassi e suspensão decidem" : track.kind === "rua" ? "Muros perto; ultrapassar é raro" : "Pista equilibrada"}</span>
+              <span>{endu ? `Classes na pista: ${[team.tier, ...(ccat.companions || [])].map((t) => cat(t).short).join(", ")}` : track.kind === "rápida" ? "Motor pesa mais" : track.kind === "travada" ? "Chassi e suspensão decidem" : track.kind === "rua" ? "Muros perto; ultrapassar é raro" : "Pista equilibrada"}</span>
               <span>Ultrapassagem {track.overtaking > 0.6 ? "fácil" : track.overtaking > 0.35 ? "média" : "difícil"}</span>
               <span>Desgaste {track.deg > 1.15 ? "alto" : track.deg < 0.9 ? "baixo" : "médio"}</span>
             </div>
@@ -194,10 +249,10 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
             <section className="orders">
               <div className="order-card">
                 <h3>Classificação</h3>
-                <p className="muted" style={{ fontSize: 14 }}>Ataque rende décimos, mas aumenta a chance de errar a volta rápida.</p>
-                {mine.map((dd) => (
+                <p className="muted" style={{ fontSize: 14 }}>{endu ? "O piloto mais rápido da tripulação faz a volta. Ataque rende décimos, mas aumenta a chance de errar." : "Ataque rende décimos, mas aumenta a chance de errar a volta rápida."}</p>
+                {units.map((dd) => (
                   <div key={dd.id} className="row between" style={{ marginTop: 10 }}>
-                    <span>{dd.first} <b>{dd.last}</b></span>
+                    <span>{endu ? <>Carro de <b>{mine.map((m) => m.last).join(" / ")}</b></> : <>{dd.first} <b>{dd.last}</b></>}</span>
                     <Seg label={`Abordagem de ${dd.last}`} value={risk[dd.id] || "normal"} onChange={(v) => setRisk({ ...risk, [dd.id]: v })} options={[{ v: "seguro", l: "Seguro" }, { v: "normal", l: "Normal" }, { v: "ataque", l: "Ataque" }]} />
                   </div>
                 ))}
@@ -217,7 +272,7 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
                     return (
                       <tr key={q.driverId} className={t.isPlayer ? "me" : ""}>
                         <td className="num">{i + 1}</td>
-                        <td><div className="row" style={{ gap: 6 }}><TeamLogo team={t} size={18} />{dd.first} <b>{dd.last}</b></div></td>
+                        <td><div className="row" style={{ gap: 6 }}><TeamLogo team={t} size={18} />{endu ? <>{t.short} <span className="dim">{t.driverIds.map((id) => world.drivers[id]?.last).join(" / ")}</span> <span className="cls">{cat(t.tier).short}</span></> : <>{dd.first} <b>{dd.last}</b></>}</div></td>
                         <td className={"r num" + (i === 0 ? " fast" : "")}>{i === 0 ? fmtLap(q.time) : `+${(q.time - quali[0].time).toFixed(3)}`}</td>
                       </tr>
                     );
@@ -228,7 +283,44 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
             </section>
           )}
 
-          {stage === "strategy" && (
+          {stage === "strategy" && endu && (
+            <section className="orders">
+              {(() => {
+                const dd = mine[0];
+                const s = strat[dd.id];
+                const stint = Math.max(6, Math.round(2900 / (track.baseLap * (ccat.classFactor || 1))));
+                return (
+                  <div className="order-card">
+                    <h3>Carro de {team.short} <span className="muted">larga em {quali.findIndex((q) => q.driverId === dd.id) + 1}º no geral</span></h3>
+                    <div className="row between" style={{ marginTop: 8 }}>
+                      <span className="muted">Quem larga</span>
+                      <Seg label="Piloto da largada" value={String(s.startDriver ?? 0)} onChange={(v) => setStrat({ ...strat, [dd.id]: { ...s, startDriver: Number(v) } })} options={mine.map((m, i) => ({ v: String(i), l: m.last }))} />
+                    </div>
+                    {!fc.wet && (
+                      <div className="row between" style={{ marginTop: 8 }}>
+                        <span className="muted">Pneu de largada</span>
+                        <Seg label="Pneu de largada" value={s.startTyre} onChange={(v) => setStrat({ ...strat, [dd.id]: { ...s, startTyre: v } })} options={[{ v: "macio", l: "Macio" }, { v: "médio", l: "Médio" }, { v: "duro", l: "Duro" }]} />
+                      </div>
+                    )}
+                    <div className="row between" style={{ marginTop: 8 }}>
+                      <span className="muted">Pneus</span>
+                      <Seg label="Uso de pneus" value={s.doubleStint ? "2" : "1"} onChange={(v) => setStrat({ ...strat, [dd.id]: { ...s, doubleStint: v === "2" } })} options={[{ v: "1", l: "Troca a cada parada" }, { v: "2", l: "Duplo stint" }]} />
+                    </div>
+                    <div className="row between" style={{ marginTop: 8 }}>
+                      <span className="muted">Ritmo inicial</span>
+                      <Seg label="Ritmo" value={s.pace} onChange={(v) => setStrat({ ...strat, [dd.id]: { ...s, pace: v } })} options={[{ v: "poupar", l: "Poupar" }, { v: "normal", l: "Normal" }, { v: "atacar", l: "Atacar" }]} />
+                    </div>
+                    <p className="dim" style={{ fontSize: 13, marginTop: 10 }}>
+                      O tanque dura cerca de {stint} voltas. Cada piloto faz até dois stints seguidos; o cansaço aumenta erros e tempo de volta. Duplo stint economiza uns 12 s por parada, mas o pneu cai mais no fim.
+                    </p>
+                  </div>
+                );
+              })()}
+              <button className="btn primary big" onClick={go}>Ir para o grid</button>
+            </section>
+          )}
+
+          {stage === "strategy" && !endu && (
             <section className="orders">
               {mine.map((dd) => {
                 const s = strat[dd.id];
@@ -280,9 +372,16 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
           <div className="stack" style={{ gap: 16 }}>
             <section className="trackbox live">
               <RaceCanvas track={trackMemo} wet={st.wet} world={world} view={view} label="Pista ao vivo" />
-              <div className="lapcount">{Math.min(st.lap, st.laps)}<small>/{st.laps}</small></div>
+              {clock ? (
+                <div className="lapcount clock" title={`Hora local ${hhmm(clock.h)}`}>
+                  Hora {Math.min(Math.floor(clock.now) + 1, clock.total)}<small> de {clock.total}</small>
+                  <span className="dim">{hhmm(clock.h)} · volta {Math.min(st.lap, st.laps)}/{st.laps}</span>
+                </div>
+              ) : (
+                <div className="lapcount">{Math.min(st.lap, st.laps)}<small>/{st.laps}</small></div>
+              )}
               <div className="camsel">
-                <Seg label="Câmera" value={follow} onChange={setFollow} options={[{ v: "all", l: "Pista inteira" }, ...mine.map((d) => ({ v: d.id, l: d.last }))]} />
+                <Seg label="Câmera" value={follow} onChange={setFollow} options={[{ v: "all", l: "Pista inteira" }, ...units.map((d) => ({ v: d.id, l: endu ? "Nosso carro" : d.last }))]} />
               </div>
               {stage === "race" && !racing && <StartLights on={lightsOn} out={lightsOut} />}
               {stage === "race" && racing && lightsOut && <StartLights on={0} out />}
@@ -291,7 +390,7 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
             {stage === "race" && (
               <section className="orders">
                 <div className="row between wrap">
-                  <Seg label="Velocidade" value={speed} onChange={setSpeed} options={[{ v: "1", l: "1×" }, { v: "3", l: "3×" }, { v: "8", l: "8×" }]} />
+                  <Seg label="Velocidade" value={speed} onChange={setSpeed} options={[{ v: "1", l: "1×" }, { v: "2", l: "2×" }, { v: "4", l: "4×" }]} />
                   <div className="row">
                     <button className="btn" onClick={() => setPaused(!paused)} disabled={st.finished || !racing}>{paused ? "Continuar" : "Pausar"}</button>
                     {st.finished ? (
@@ -301,7 +400,54 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
                     )}
                   </div>
                 </div>
-                {st.cars.filter((c) => c.player).map((c) => {
+                {st.endurance && st.cars.filter((c) => c.player).map((c) => {
+                  const atw = world.drivers[c.drv!];
+                  const life = c.stintLaps! * (c.doubleStint ? 2.15 : 1.2) * (COMPOUND[c.tyre].life / 21);
+                  const wear = Math.min(1, c.tyreAge / life);
+                  const nx = world.drivers[nextDriver(c)];
+                  return (
+                    <div key={c.driverId} className="order-card">
+                      <div className="row between">
+                        <b>Carro {carNo(c)} · ao volante: {atw.first} {atw.last}</b>
+                        <span className="pos-badge">{c.dnf ? "Fora" : `P${classPos(st, c)} ${cat(c.cls!).short}`}</span>
+                      </div>
+                      {c.dnf ? (
+                        <p className="bad" style={{ fontSize: 14 }}>Abandono: {c.dnf}.</p>
+                      ) : (
+                        <>
+                          <div className="egrid">
+                            <Bar v={c.fuel! / c.stintLaps!} label="Combustível" tone={c.fuel! < 3 ? "var(--red)" : "var(--blue)"} />
+                            <Bar v={wear} label={`Pneu ${c.tyre}`} />
+                            {c.crew!.map((id) => (
+                              <Bar key={id} v={c.fatigue![id] ?? 0} label={`${world.drivers[id]?.last}${id === c.drv ? " (volante)" : ""}`} />
+                            ))}
+                          </div>
+                          <div className="dim" style={{ fontSize: 12, margin: "6px 0" }}>
+                            Stint de {c.stint} voltas · {c.stops} paradas{c.repairs ? ` · ${c.repairs} reparo${c.repairs > 1 ? "s" : ""}` : ""} · próximo piloto: {nx.last}
+                          </div>
+                          <div className="row between wrap" style={{ gap: 8 }}>
+                            <Seg label="Ritmo" value={c.mode} onChange={(v) => order(c.driverId, { mode: v })} options={[{ v: "poupar", l: "Poupar" }, { v: "normal", l: "Normal" }, { v: "atacar", l: "Atacar" }]} />
+                            <div className="row wrap" style={{ gap: 4 }}>
+                              <button className={"btn small" + (c.swapRequest ? " primary" : "")} disabled={!racing || c.crew!.length < 2} onClick={() => order(c.driverId, { swapRequest: !c.swapRequest })}>
+                                {c.swapRequest ? `Cancelar troca` : `Trocar para ${nx.last}`}
+                              </button>
+                              {c.pitRequest ? (
+                                <button className="btn small" onClick={() => order(c.driverId, { pitRequest: null })}>Cancelar box ({c.pitRequest})</button>
+                              ) : (
+                                (st.wet ? (["chuva"] as Compound[]) : (["macio", "médio", "duro"] as Compound[])).map((cp) => (
+                                  <button key={cp} className="btn small" disabled={!racing} onClick={() => order(c.driverId, { pitRequest: cp })} title={`Chamar para o box, completar o tanque e colocar ${cp}`}>
+                                    Box: {cp}
+                                  </button>
+                                ))
+                              )}
+                            </div>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
+                {!st.endurance && st.cars.filter((c) => c.player).map((c) => {
                   const dd = world.drivers[c.driverId];
                   const life = tyreLife(c.tyre, track, world, dd, true);
                   const wear = Math.min(100, Math.round((c.tyreAge / life) * 100));
@@ -346,21 +492,21 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
               <section className="podium-wrap">
                 <div className="podium">
                   {[1, 0, 2].map((i) => {
-                    const c = sorted[i];
+                    const c = podiumCars[i];
                     if (!c) return <div key={i} />;
                     const d = world.drivers[c.driverId];
                     const t = world.teams[c.teamId];
                     return (
                       <div key={i} className={"step s" + (i + 1)} style={{ ["--c1" as any]: t.colors.primary, ["--c2" as any]: t.colors.secondary }}>
                         <TeamLogo team={t} size={40} />
-                        <div className="pn">{d.first} <b>{d.last}</b></div>
+                        <div className="pn">{st.endurance ? <b>{crewNames(c)}</b> : <>{d.first} <b>{d.last}</b></>}</div>
                         <div className="block"><span>{i + 1}</span></div>
                       </div>
                     );
                   })}
                 </div>
                 <p className="muted" style={{ textAlign: "center", marginTop: 12 }}>
-                  {st.cars.filter((c) => c.player).map((c) => `${name(c.driverId)}: ${c.dnf ? "abandono" : c.pos + "º"}`).join(" · ")}. Saldo do fim de semana: <b className={summary.moneyAfter - summary.moneyBefore >= 0 ? "good" : "bad"}>{money(summary.moneyAfter - summary.moneyBefore)}</b>.
+                  {st.cars.filter((c) => c.player).map((c) => (st.endurance ? `${crewNames(c)}: ${c.dnf ? "abandono" : classPos(st, c) + "º na classe " + cat(c.cls!).short.replace(/\.$/, "")}` : `${name(c.driverId)}: ${c.dnf ? "abandono" : c.pos + "º"}`)).join(" · ")}. Saldo do fim de semana: <b className={summary.moneyAfter - summary.moneyBefore >= 0 ? "good" : "bad"}>{money(summary.moneyAfter - summary.moneyBefore)}</b>.
                 </p>
               </section>
             )}
@@ -378,22 +524,33 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
 
           <section className="panel tower" aria-label="Torre de tempos">
             <div className="tower-head">
-              <span>Volta {Math.min(st.lap, st.laps)} de {st.laps}</span>
+              <span>{clock ? `Hora ${Math.min(Math.floor(clock.now) + 1, clock.total)} de ${clock.total}` : `Volta ${Math.min(st.lap, st.laps)} de ${st.laps}`}</span>
               {st.fastest && <span className="fast">{name(st.fastest.driverId)} {fmtLap(st.fastest.time)}</span>}
             </div>
             {sorted.map((c) => {
               const t = world.teams[c.teamId];
-              const fastest = st.fastest?.driverId === c.driverId;
+              const fastest = st.endurance ? !!st.fastest && (c.crew || []).includes(st.fastest.driverId) && c.best === st.fastest.time : st.fastest?.driverId === c.driverId;
               const moved = c.grid - c.pos;
               return (
                 <div key={c.driverId} className={"tr" + (c.player ? " me" : "") + (c.dnf ? " out" : "")} style={c.player ? { ["--c1" as any]: t.colors.primary } : undefined}>
-                  <span className="num">{c.dnf ? "Ab" : c.pos}</span>
+                  <span className="num">{c.dnf ? "Ab" : st.endurance ? classPos(st, c) : c.pos}</span>
                   <span className="stripe" style={{ background: t.colors.primary }} />
                   <span style={{ overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis" }}>
-                    {name(c.driverId)} {c.pitLaps.includes(st.lap) && <span className="pitflag">PIT</span>}
+                    {st.endurance && <span className={"cls" + (c.cls === st.tier ? " mine" : "")}>{cat(c.cls!).short}</span>}
+                    {st.endurance ? `${carNo(c)} ${name(c.drv!)}` : name(c.driverId)} {c.pitLaps.includes(st.lap) && <span className="pitflag">PIT</span>}
                     {!c.dnf && st.lap > 0 && moved !== 0 && <span className={"mv " + (moved > 0 ? "up" : "down")}>{moved > 0 ? "▲" : "▼"}{Math.abs(moved)}</span>}
                   </span>
-                  <span className="num" style={{ textAlign: "right", color: "var(--muted)" }}>{c.dnf ? c.dnf.slice(0, 7) : c === leader ? "Líder" : `+${(c.total - leader.total).toFixed(1)}`}</span>
+                  <span className="num" style={{ textAlign: "right", color: "var(--muted)" }}>
+                    {(() => {
+                      if (c.dnf) return c.dnf.slice(0, 7);
+                      if (!st.endurance) return c === leader ? "Líder" : `+${(c.total - leader.total).toFixed(1)}`;
+                      const cl = clsLeader(c);
+                      if (cl === c) return "Líder";
+                      const d = c.total - cl.total;
+                      const lp = Math.floor(d / c.base!);
+                      return lp >= 1 ? `+${lp} v` : `+${d.toFixed(1)}`;
+                    })()}
+                  </span>
                   <span className={"num" + (fastest ? " fast" : "")} style={{ textAlign: "right" }}>{c.lastLap ? fmtLap(c.lastLap) : "—"}</span>
                   <TyreDot c={c.tyre} />
                 </div>

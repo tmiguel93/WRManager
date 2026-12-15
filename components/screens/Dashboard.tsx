@@ -1,5 +1,5 @@
 "use client";
-import { cat, isWindow, weekLabel } from "@/game/data";
+import { cat, isEndurance, isWindow, seatsFor, weekLabel } from "@/game/data";
 import { ovr } from "@/game/generate";
 import TrackCanvas from "../TrackCanvas";
 import { CarLivery } from "../Livery";
@@ -38,7 +38,7 @@ export default function Dashboard({ onRace }: { onRace: () => void }) {
 
   const tasks: { ok: boolean; text: string; go?: string }[] = [];
   if (window || world.week <= 5) {
-    tasks.push({ ok: team.driverIds.length >= 2, text: `Pilotos contratados: ${team.driverIds.length} de 2`, go: "mercado" });
+    tasks.push({ ok: team.driverIds.length >= seatsFor(team.tier), text: `Pilotos contratados: ${team.driverIds.length} de ${seatsFor(team.tier)}`, go: "mercado" });
     const sup = SUPPLIED.filter((k) => p.suppliers[k]).length;
     tasks.push({ ok: sup === 4, text: `Fornecedores fechados: ${sup} de 4 (motor, câmbio, embreagem, combustível)`, go: "carro" });
     tasks.push({ ok: p.sponsors.some((s) => s.slot === "principal"), text: "Patrocinador principal", go: "patrocinios" });
@@ -58,7 +58,7 @@ export default function Dashboard({ onRace }: { onRace: () => void }) {
           <TrackCanvas track={track} label={`Traçado de ${track.name}`} />
           <div className="copy">
             <div className="round">Etapa {nr.round} de {world.calendar.length} · {weekLabel(nr.week)}</div>
-            <h2>GP de {track.country}</h2>
+            <h2>{isEndurance(team.tier) ? `${cat(team.tier).hours} Horas de ${track.country}` : `GP de ${track.country}`}</h2>
             <div className="muted">{track.name}</div>
             <div className="countdown">{raceIdx !== null ? "É nesta semana" : `Em ${nr.week - world.week} ${nr.week - world.week === 1 ? "semana" : "semanas"}`}</div>
             <div className="facts">

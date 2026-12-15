@@ -1,6 +1,6 @@
 import { RNG, clamp } from "./rng";
 import {
-  CATEGORIES, cat, ELITE_DRIVERS, ELITE_TEAMS, NAMES, NAT_POOL, PALETTE, RACE_WEEKS, RULE_POOL,
+  CATEGORIES, cat, ELITE_DRIVERS, ELITE_TEAMS, ENDURANCE_TRACKS_DEF, ENDURANCE_WEEKS, eqTier, NAMES, NAT_POOL, PALETTE, RACE_WEEKS, RULE_POOL, seatsFor,
   SPONSOR_DEF, SUPPLIER_DEF, TEAM_WORDS, TRACKS_DEF,
 } from "./data";
 import type {
@@ -21,7 +21,8 @@ export function nid(w: { idCounter: number }, p: string) {
   return p + w.idCounter.toString(36);
 }
 
-export function natTier(tier: number): "elite" | "mid" | "base" {
+export function natTier(tier0: number): "elite" | "mid" | "base" {
+  const tier = eqTier(tier0);
   return tier <= 2 ? "elite" : tier <= 6 ? "mid" : "base";
 }
 
@@ -44,7 +45,7 @@ export function makeDriver(
   const c = cat(tier);
   const nat = opts.nat || rng.pick(NAT_POOL[natTier(tier)]);
   const pool = NAMES[nat] || NAMES.BRA;
-  const age = opts.age ?? (opts.young ? rng.int(14, 17) : clamp(Math.round(rng.gauss(17 + (11 - tier) * 1.3, 3.2)), 15, 38));
+  const age = opts.age ?? (opts.young ? rng.int(14, 17) : clamp(Math.round(rng.gauss(17 + (11 - eqTier(tier)) * 1.3 + (tier > 10 ? 3 : 0), 3.2)), 15, 38));
   const level = opts.level ?? rng.range(c.driverLevel[0], c.driverLevel[1]);
   const skills = makeSkills(rng, level);
   const cur = ovr({ skills });
@@ -91,7 +92,7 @@ export function makeDriver(
     scoutLo: lo,
     scoutHi: clamp(lo + width, lo, 99),
     traits,
-    reputation: clamp(Math.round(100 - tier * 9 + (cur - c.driverLevel[0]) * 0.8 + rng.gauss(0, 6)), 1, 99),
+    reputation: clamp(Math.round(100 - eqTier(tier) * 9 + (cur - c.driverLevel[0]) * 0.8 + rng.gauss(0, 6)), 1, 99),
     morale: 70,
     teamId: null,
     contract: null,
@@ -137,12 +138,32 @@ export function trackPath(seed: number): string {
 
 export function lapsFor(track: Track, tier: number) {
   const c = cat(tier);
+  if (c.family === "endurance") {
+    const classes = [tier, ...(c.companions || [])];
+    const fastest = Math.min(...classes.map((t) => cat(t).classFactor || 1));
+    return Math.max(20, Math.round(((c.hours || 6) * 3600) / (track.baseLap * fastest)));
+  }
   const t = clamp((100 - track.baseLap) / 40, 0, 1);
   return Math.round(c.laps[0] + (c.laps[1] - c.laps[0]) * t);
 }
 
 export function makeCalendar(rng: RNG, tracks: Track[], tier: number): RaceEvent[] {
-  let pool = tracks.slice();
+  if (tier > 10) {
+    const end = tracks.filter((t) => t.endurance);
+    let ep = rng.shuffle(end.slice());
+    if (tier >= 17) {
+      const local = end.filter((t) => t.nat === "BRA");
+      ep = [...local, ...rng.shuffle(end.filter((t) => t.nat !== "BRA" && t.id !== "e-norte"))];
+    }
+    ep = ep.slice(0, ENDURANCE_WEEKS.length);
+    // a prova mais longa (24 h na França) fecha a temporada do Hypercar
+    if (tier === 11) {
+      const s24 = end.find((t) => t.id === "e-sarthe")!;
+      ep = [...ep.filter((t) => t.id !== s24.id).slice(0, ENDURANCE_WEEKS.length - 1), s24];
+    }
+    return ep.map((t, i) => ({ round: i + 1, trackId: t.id, week: ENDURANCE_WEEKS[i], done: false }));
+  }
+  let pool = tracks.filter((t) => !t.endurance);
   if (tier >= 7) {
     const local = pool.filter((t) => ["BRA", "ARG"].includes(t.nat));
     const rest = rng.shuffle(pool.filter((t) => !["BRA", "ARG"].includes(t.nat)));
@@ -193,16 +214,23 @@ export interface PlayerSetup {
   pathId: string;
   nat: string;
   seed?: number;
+  family?: "formula" | "endurance";
 }
 
 export function supplierRel(s: Supplier, tier: number, all: Supplier[]): number {
-  const avail = all.filter((x) => x.part === s.part && x.minTier <= tier && x.maxTier >= tier);
+  const e = eqTier(tier);
+  const avail = all.filter((x) => x.part === s.part && x.minTier <= e && x.maxTier >= e);
   const avg = avail.reduce((a, x) => a + x.performance, 0) / Math.max(1, avail.length);
   return clamp(Math.round(50 + (s.performance - avg) * 1.15), 15, 99);
 }
 
 export function supplierPrice(s: Supplier, tier: number): number {
   return Math.round((s.cost * cat(tier).budgetScale) / cat(s.minTier).budgetScale);
+}
+
+export function supplierFits(s: Supplier, tier: number) {
+  const e = eqTier(tier);
+  return s.minTier <= e && s.maxTier >= e;
 }
 
 export function generateWorld(setup: PlayerSetup): World {
@@ -240,6 +268,23 @@ export function generateWorld(setup: PlayerSetup): World {
     deg: t.deg,
     seed: rng.int(1, 2 ** 30),
   }));
+  for (const t of ENDURANCE_TRACKS_DEF) {
+    w.tracks.push({
+      id: t.id,
+      name: t.name,
+      country: t.country,
+      nat: t.nat,
+      kind: "endurance",
+      laps: 0,
+      baseLap: t.base,
+      overtaking: t.ov,
+      rainChance: t.rain,
+      deg: t.deg,
+      seed: rng.int(1, 2 ** 30),
+      km: t.km,
+      endurance: true,
+    });
+  }
 
   // fornecedores
   for (const part of Object.keys(SUPPLIER_DEF) as SuppliedPart[]) {
@@ -271,10 +316,12 @@ export function generateWorld(setup: PlayerSetup): World {
 
   const usedNames = new Set<string>();
   // equipes e pilotos
+  const startTier = setup.family === "endurance" ? 20 : 10;
   for (const c of CATEGORIES) {
     const used = new Set<number>();
-    for (let i = 0; i < 10; i++) {
-      if (c.tier === 10 && i === 9) continue; // vaga do jogador
+    const nTeams = c.family === "endurance" ? 12 : 10;
+    for (let i = 0; i < nTeams; i++) {
+      if (c.tier === startTier && i === nTeams - 1) continue; // vaga do jogador
       let team: Team;
       if (c.tier === 1) {
         const e = ELITE_TEAMS[i];
@@ -309,7 +356,7 @@ export function generateWorld(setup: PlayerSetup): World {
           driverIds: [],
           parts: basePartsFor(rng, strength),
           reliability: rng.int(62, 86),
-          reputation: clamp(Math.round(100 - c.tier * 8.5 + (strength - 50) * 0.5 + rng.gauss(0, 5)), 3, 95),
+          reputation: clamp(Math.round(100 - eqTier(c.tier) * 8.5 + (strength - 50) * 0.5 + rng.gauss(0, 5)), 3, 95),
           isPlayer: false,
           season: { points: 0, wins: 0, podiums: 0 },
           history: [],
@@ -338,7 +385,7 @@ export function generateWorld(setup: PlayerSetup): World {
       }
     } else {
       for (const t of teamsOfTier) {
-        for (let k = 0; k < 2; k++) {
+        for (let k = 0; k < seatsFor(c.tier); k++) {
           const d = makeDriver(w, rng, c.tier, { usedNumbers: used });
           d.teamId = t.id;
           d.contract = makeAIContract(rng, d, c.tier, w.year);
@@ -348,7 +395,7 @@ export function generateWorld(setup: PlayerSetup): World {
       }
     }
     // agentes livres
-    const free = c.tier === 10 ? 12 : c.tier >= 7 ? 6 : 4;
+    const free = c.tier === startTier ? 12 : eqTier(c.tier) >= 7 ? 6 : 4;
     for (let k = 0; k < free; k++) {
       const d = makeDriver(w, rng, c.tier, { usedNumbers: used });
       w.drivers[d.id] = d;
@@ -364,7 +411,7 @@ export function generateWorld(setup: PlayerSetup): World {
     nat: setup.nat,
     colors: setup.colors,
     logo: { shape: setup.shape, seed: rng.int(1, 2 ** 30), mono: setup.short.toUpperCase().slice(0, 3) },
-    tier: 10,
+    tier: startTier,
     driverIds: [],
     parts: { chassis: 42, suspension: 42, brakes: 42, electronics: 42, engine: 40, gearbox: 40, clutch: 40, fuel: 40 },
     reliability: 70,
@@ -396,7 +443,7 @@ export function generateWorld(setup: PlayerSetup): World {
     seasonsPlayed: 0,
   };
 
-  w.calendar = makeCalendar(rng, w.tracks, 10);
+  w.calendar = makeCalendar(rng, w.tracks, startTier);
   w.rules.proposals = rng.shuffle(RULE_POOL.slice()).slice(0, 3);
   w.seed = rng.int(1, 2 ** 31);
   return w;

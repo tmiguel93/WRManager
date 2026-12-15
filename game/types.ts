@@ -81,6 +81,12 @@ export interface Category {
   driverLevel: [number, number];
   budgetScale: number; // multiplicador de dinheiro
   laps: [number, number];
+  family?: "formula" | "endurance";
+  car?: "formula" | "proto" | "gt" | "touring";
+  classFactor?: number; // endurance: ritmo relativo da classe (1 = mais rápida)
+  hours?: number; // endurance: duração real da prova
+  minutes1x?: number; // endurance: duração em 1×
+  companions?: number[]; // classes que dividem a pista
 }
 
 export interface Track {
@@ -88,7 +94,9 @@ export interface Track {
   name: string;
   country: string;
   nat: string;
-  kind: "rápida" | "travada" | "mista" | "rua";
+  kind: "rápida" | "travada" | "mista" | "rua" | "endurance";
+  km?: number;
+  endurance?: boolean;
   laps: number;
   baseLap: number;
   overtaking: number; // 0-1 (1 = fácil)
@@ -111,6 +119,8 @@ export interface RaceEvent {
 export interface RaceResultRow {
   driverId: string;
   teamId: string;
+  crew?: string[];
+  cls?: number;
   pos: number; // 0 = DNF
   grid: number;
   points: number;
@@ -261,6 +271,7 @@ export interface Player {
   scoutPool: string[];
   finance: FinanceLine[];
   promotionOffer?: number | null;
+  familyOffer?: number | null; // convite para mudar de família (tier de destino)
   seasonsPlayed: number;
 }
 
@@ -268,6 +279,8 @@ export interface Strategy {
   startTyre: "macio" | "médio" | "duro";
   stops: number;
   pace: "atacar" | "normal" | "poupar";
+  startDriver?: number; // endurance: índice do piloto que larga
+  doubleStint?: boolean; // endurance: pneus para dois stints
 }
 
 export interface World {

@@ -5,6 +5,8 @@ import { drawCar, drawParticles, loadSprites, stepParticles, tinted, type Partic
 import type { RaceState } from "@/game/sim";
 import type { Track, World } from "@/game/types";
 import { getScene } from "./TrackCanvas";
+import { carSprite, DIMS, preloadCars } from "@/game/carSprites";
+import { isEndurance } from "@/game/data";
 
 export interface RaceView {
   st: RaceState | null;
@@ -14,9 +16,33 @@ export interface RaceView {
   follow: string | null;
   lights: boolean; // largada ainda não aconteceu
   celebrate: string[] | null; // cores para confete
+  night?: number; // 0..1: escuridão (endurance atravessa a noite)
 }
 
-type CarVis = { dg: number; lat: number; x: number; y: number; ang: number; parked?: { x: number; y: number; ang: number }; pit: number };
+type CarVis = { dg: number; g0: number; g1: number; lap: number; lat: number; x: number; y: number; ang: number; parked?: { x: number; y: number; ang: number }; pit: number };
+
+function drawSpriteCar(ctx: CanvasRenderingContext2D, img: HTMLCanvasElement, type: string, x: number, y: number, ang: number, o: { player: boolean; scale: number; ring: string }) {
+  const [L] = DIMS[type] || DIMS.formula;
+  const len = L * o.scale;
+  const wid = (len * img.height) / img.width;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(ang);
+  ctx.fillStyle = "rgba(0,0,0,.38)";
+  ctx.beginPath();
+  ctx.ellipse(1, 1.4, len * 0.5, wid * 0.46, 0, 0, Math.PI * 2);
+  ctx.fill();
+  if (o.player) {
+    ctx.strokeStyle = o.ring;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, len * 0.66, wid * 0.85, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(img, -len / 2, -wid / 2, len, wid);
+  ctx.restore();
+}
 
 export default function RaceCanvas({
   track,
@@ -46,7 +72,9 @@ export default function RaceCanvas({
           .filter((t) => t.tier === world0.teams[world0.player.teamId].tier)
           .map((t) => t.colors.primary)
       : undefined;
-    const scene = getScene(track, wet, 2, garage);
+    const big = track.kind === "endurance";
+    const scene = getScene(track, wet, big ? 1.2 : 2, garage);
+    preloadCars();
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const vis = new Map<string, CarVis>();
     const ps: Particle[] = [];
@@ -89,7 +117,7 @@ export default function RaceCanvas({
       const world = worldRef.current;
       const st = v?.st || null;
       // ——— posições ———
-      type Pos = { id: string; x: number; y: number; ang: number; colors: any; player: boolean; brake: number; dnf: boolean; label?: string };
+      type Pos = { id: string; x: number; y: number; ang: number; colors: any; player: boolean; brake: number; dnf: boolean; label?: string; teamId: string; tier: number };
       const cars: Pos[] = [];
       if (demo) {
         const t = now / 1000;
@@ -98,7 +126,7 @@ export default function RaceCanvas({
           const lat = Math.sin(t * 0.7 + i) * 3;
           const p = pointAt(g, f, lat);
           const ahead = pointAt(g, f + 0.012, 0);
-          cars.push({ id: String(i), x: p.x, y: p.y, ang: p.ang, colors: c, player: i === 0, brake: Math.abs(ahead.curv) > 0.012 && Math.abs(p.curv) < 0.008 ? 1 : 0, dnf: false });
+          cars.push({ id: String(i), x: p.x, y: p.y, ang: p.ang, colors: c, player: i === 0, brake: Math.abs(ahead.curv) > 0.012 && Math.abs(p.curv) < 0.008 ? 1 : 0, dnf: false, teamId: "demo" + i, tier: 10 });
         });
       } else if (st && world && v) {
         const running = st.cars.filter((c) => !c.dnf);
@@ -111,8 +139,14 @@ export default function RaceCanvas({
           let s = vis.get(c.driverId);
           const gap = leader ? c.total - leader.total : 0;
           if (!s) {
-            s = { dg: gap, lat: 0, x: 0, y: 0, ang: 0, pit: 0 };
+            s = { dg: gap, g0: gap, g1: gap, lap: st.lap, lat: 0, x: 0, y: 0, ang: 0, pit: 0 };
             vis.set(c.driverId, s);
+          }
+          // a diferença para o líder muda uma vez por volta; anda com ela ao longo da volta
+          if (s.lap !== st.lap) {
+            s.g0 = s.dg;
+            s.g1 = gap;
+            s.lap = st.lap;
           }
           if (c.dnf) {
             if (!s.parked) {
@@ -122,14 +156,13 @@ export default function RaceCanvas({
               emit(p.x, p.y, "smoke", 14, "rgba(220,220,220,A)", 14, 2.4, 3);
             }
             if (Math.random() < 0.08) emit(s.parked.x, s.parked.y, "smoke", 1, "rgba(200,200,200,A)", 6, 2.5, 2.4);
-            cars.push({ id: c.driverId, x: s.parked.x, y: s.parked.y, ang: s.parked.ang, colors: t.colors, player: c.player, brake: Math.floor(now / 350) % 2 ? 1 : 0, dnf: true });
+            cars.push({ id: c.driverId, x: s.parked.x, y: s.parked.y, ang: s.parked.ang, colors: t.colors, player: c.player, brake: Math.floor(now / 350) % 2 ? 1 : 0, dnf: true, teamId: t.id, tier: t.tier });
             return;
           }
-          // suaviza o gap; perda grande (pit) anda devagar pela pit lane
-          const diff = gap - s.dg;
-          const rate = diff > 4 ? 0.022 : 0.12;
-          s.dg += diff * rate;
-          s.pit = diff > 4 ? Math.min(1, s.pit + dt * 2) : Math.max(0, s.pit - dt * 1.5);
+          // posição: interpola a diferença ao longo da volta; quem parou nessa volta passa pela pit lane
+          s.dg = st.finished ? gap : s.g0 + (s.g1 - s.g0) * phase;
+          const pitting = c.pitLaps[c.pitLaps.length - 1] === st.lap && !st.finished;
+          s.pit = pitting && phase > 0.82 ? Math.min(1, s.pit + dt * 2) : Math.max(0, s.pit - dt * 1.5);
           let f: number;
           let targetLat: number;
           if (v.lights || st.lap === 0) {
@@ -161,7 +194,8 @@ export default function RaceCanvas({
             for (let k = 0; k < 3; k++) ps.push({ x: p.x - Math.cos(p.ang) * 6, y: p.y - Math.sin(p.ang) * 6, vx: -Math.cos(p.ang + (Math.random() - 0.5) * 0.6) * 90, vy: -Math.sin(p.ang + (Math.random() - 0.5) * 0.6) * 90, life: 0.25, max: 0.25, size: 0.6, color: "", kind: "spark" });
           }
           const d = world.drivers[c.driverId];
-          cars.push({ id: c.driverId, x: p.x, y: p.y, ang: p.ang, colors: t.colors, player: c.player, brake, dnf: false, label: c.player ? d.last.slice(0, 3).toUpperCase() : undefined });
+          const atw = world.drivers[c.drv || c.driverId] || d;
+          cars.push({ id: c.driverId, x: p.x, y: p.y, ang: p.ang, colors: t.colors, player: c.player, brake, dnf: false, label: c.player ? atw.last.slice(0, 3).toUpperCase() : undefined, teamId: t.id, tier: t.tier });
         });
         // eventos novos do rádio
         for (; seenLog < st.log.length; seenLog++) {
@@ -192,7 +226,7 @@ export default function RaceCanvas({
       // ——— câmera ———
       const followId = v?.follow;
       const fc = followId ? cars.find((c) => c.id === followId) : null;
-      const target = fc ? { x: fc.x, y: fc.y, z: 2.6 } : { x: g.W / 2, y: g.H / 2, z: 1 };
+      const target = fc ? { x: fc.x, y: fc.y, z: 3.4 * (g.W / 1000) } : { x: g.W / 2, y: g.H / 2, z: 1 };
       const k = reduce ? 1 : Math.min(1, dt * 3);
       cam = { x: cam.x + (target.x - cam.x) * k, y: cam.y + (target.y - cam.y) * k, z: cam.z + (target.z - cam.z) * k };
       const S = canvas.width / g.W;
@@ -208,8 +242,16 @@ export default function RaceCanvas({
       ctx.drawImage(scene, 0, 0, g.W, g.H);
       drawParticles(ctx, ps.filter((p) => p.kind === "smoke" || p.kind === "spray"), spr);
       // carros: jogador por cima
+      const dark = v?.night ?? 0;
+      if (dark > 0.02) {
+        // noite no endurance: escurece a pista; faróis entram no bloom
+        ctx.fillStyle = `rgba(6,10,28,${(dark * 0.62).toFixed(3)})`;
+        ctx.fillRect(0, 0, g.W, g.H);
+      }
       for (const c of cars.slice().sort((a, b) => Number(a.player) - Number(b.player))) {
-        drawCar(ctx, c.x, c.y, c.ang, c.colors, { player: c.player, brake: c.dnf ? c.brake * 0.9 : c.brake || ((wet && Math.floor(now / 250) % 2 === 0) || night ? 0.35 : 0), scale: c.player ? 1.15 : 1 });
+        const spr2 = carSprite(c.teamId, c.tier, c.colors);
+        if (spr2) drawSpriteCar(ctx, spr2.img, spr2.type, c.x, c.y, c.ang, { player: c.player, scale: c.player ? 1.12 : 1, ring: "rgba(255,255,255,.9)" });
+        else drawCar(ctx, c.x, c.y, c.ang, c.colors, { player: c.player, brake: c.dnf ? c.brake * 0.9 : c.brake || ((wet && Math.floor(now / 250) % 2 === 0) || night ? 0.35 : 0), scale: c.player ? 1.15 : 1 });
         if (c.dnf && c.brake) {
           ctx.fillStyle = "rgba(255,170,40,.9)";
           ctx.beginPath();
@@ -246,12 +288,26 @@ export default function RaceCanvas({
         const warm = tinted(gimg, "#ffe2a8");
         const amber = tinted(gimg, "#ffa020");
         for (const c of cars) {
-          const bx = c.x - Math.cos(c.ang) * 8,
-            by = c.y - Math.sin(c.ang) * 8;
-          if (c.brake && red && !c.dnf) gctx.drawImage(red, bx - 7, by - 7, 14, 14);
+          const bx = c.x - Math.cos(c.ang) * 9,
+            by = c.y - Math.sin(c.ang) * 9;
+          if (c.brake && red && !c.dnf) {
+            gctx.globalAlpha = 0.55;
+            gctx.drawImage(red, bx - 5, by - 5, 10, 10);
+            gctx.globalAlpha = 1;
+          }
           if (c.dnf && c.brake && amber) gctx.drawImage(amber, c.x - 8, c.y - 15, 16, 16);
-          // luz de chuva traseira (fórmula não tem farol): acesa à noite, piscando na chuva
-          const rainLight = !c.dnf && ((wet && Math.floor(now / 250) % 2 === 0) || (night && !wet));
+          // faróis só nos carros de endurance (fórmula não tem farol)
+          if (isEndurance(c.tier) && !c.dnf && dark > 0.2 && warm) {
+            const fx = c.x + Math.cos(c.ang) * 10,
+              fy = c.y + Math.sin(c.ang) * 10;
+            gctx.globalAlpha = Math.min(1, dark);
+            gctx.drawImage(warm, fx - 7, fy - 7, 14, 14);
+            gctx.globalAlpha = Math.min(1, dark) * 0.35;
+            gctx.drawImage(warm, fx + Math.cos(c.ang) * 12 - 14, fy + Math.sin(c.ang) * 12 - 14, 28, 28);
+            gctx.globalAlpha = 1;
+          }
+          // luz de chuva traseira: acesa à noite, piscando na chuva
+          const rainLight = !c.dnf && ((wet && Math.floor(now / 250) % 2 === 0) || ((night || dark > 0.3) && !wet));
           if (rainLight && red) {
             gctx.globalAlpha = 0.6;
             gctx.drawImage(red, bx - 4, by - 4, 8, 8);

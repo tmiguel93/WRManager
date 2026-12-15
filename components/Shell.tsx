@@ -5,7 +5,8 @@ import { Stinger, useStinger } from "./Stinger";
 import ShaderBackdrop from "./ShaderBackdrop";
 import MoneyTicker from "./MoneyTicker";
 import { cat, isWindow, weekLabel, VOTE_WEEK } from "@/game/data";
-import { advanceWeek, answerPromotion, blockers, currentRace, nextRace, playerTeam, vote } from "@/game/season";
+import { advanceWeek, answerFamily, answerPromotion, blockers, currentRace, nextRace, playerTeam, vote } from "@/game/season";
+import { isEndurance, seatsFor } from "@/game/data";
 import { useGame } from "./ctx";
 import { Modal, Money, onTeamColor, TeamLogo } from "./ui";
 import Dashboard from "./screens/Dashboard";
@@ -110,7 +111,7 @@ export default function Shell({ screen, setScreen, onLogout, onReset, registerGo
             <button key={n.id} aria-current={screen === n.id ? "page" : undefined} onClick={() => go(n.id)}>
               {n.l}
               {n.id === "patrocinios" && offersBadge > 0 && <span className="badge">{offersBadge}</span>}
-              {n.id === "pilotos" && team.driverIds.length < 2 && <span className="badge">{2 - team.driverIds.length}</span>}
+              {n.id === "pilotos" && team.driverIds.length < seatsFor(team.tier) && <span className="badge">{seatsFor(team.tier) - team.driverIds.length}</span>}
             </button>
           ))}
         </nav>
@@ -118,6 +119,7 @@ export default function Shell({ screen, setScreen, onLogout, onReset, registerGo
           <span title="Estado do salvamento na nuvem">{saveState === "salvo" ? "Salvo na nuvem" : saveState === "salvando" ? "Salvando…" : "Falha ao salvar"}</span>
           <button className="btn small ghost" onClick={onLogout}>Sair</button>
         </div>
+        <p className="credit"><a href="https://looneybits.itch.io/2d-race-cars" target="_blank" rel="noreferrer">Carros: looneybits</a> (2D Race Cars, CC0; <a href="https://looneybits.itch.io/2d-sport-cars" target="_blank" rel="noreferrer">2D Sport Cars</a>, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a>, recoloridos)</p>
       </aside>
 
       <div className="main-col">
@@ -187,14 +189,33 @@ export default function Shell({ screen, setScreen, onLogout, onReset, registerGo
 
       {world.player.promotionOffer && (
         <Modal label="Convite de promoção">
-          <h2>Convite para a {cat(world.player.promotionOffer).name}</h2>
+          <h2>Subir para a {cat(world.player.promotionOffer).name} ou ficar mais um ano?</h2>
           <p className="muted" style={{ marginTop: 8 }}>
             O pódio no campeonato de equipes abriu a porta para a categoria de cima. Lá, patrocínios e premiações são maiores, mas
             salários, fornecedores e obras também custam mais. O carro perde cerca de 18% de rendimento relativo ao subir, e fornecedores que não atendem a nova categoria precisam ser trocados.
           </p>
+          <p className="muted" style={{ marginTop: 8 }}>
+            Ficar mais um ano na {cat(team.tier).name} é uma escolha válida: a equipe chega mais forte e o convite pode voltar na próxima temporada.
+          </p>
           <div className="row" style={{ marginTop: 16, justifyContent: "flex-end" }}>
-            <button className="btn" onClick={() => act((w) => answerPromotion(w, false))}>Ficar na categoria atual</button>
-            <button className="btn primary" onClick={() => act((w) => answerPromotion(w, true))}>Aceitar e subir</button>
+            <button className="btn" onClick={() => act((w) => answerPromotion(w, false))}>Ficar mais um ano</button>
+            <button className="btn primary" onClick={() => act((w) => answerPromotion(w, true))}>Subir de categoria</button>
+          </div>
+        </Modal>
+      )}
+
+      {!world.player.promotionOffer && world.player.familyOffer && (
+        <Modal label="Convite de outra modalidade">
+          <h2>Convite da {cat(world.player.familyOffer).name}</h2>
+          <p className="muted" style={{ marginTop: 8 }}>
+            {isEndurance(world.player.familyOffer)
+              ? "Os organizadores do endurance querem a sua equipe. Um carro, três pilotos que se revezam e provas de várias horas com outras classes na pista. Contrate o terceiro piloto na janela."
+              : "Uma vaga nos monopostos está aberta para a sua equipe. Dois carros, um piloto em cada, corridas curtas. O piloto de menor nível deixa a equipe em comum acordo."}
+          </p>
+          <p className="muted" style={{ marginTop: 8 }}>O carro perde cerca de 15% de rendimento na mudança, e fornecedores que não atendem a nova categoria precisam ser trocados.</p>
+          <div className="row" style={{ marginTop: 16, justifyContent: "flex-end" }}>
+            <button className="btn" onClick={() => act((w) => answerFamily(w, false))}>Continuar onde estou</button>
+            <button className="btn primary" onClick={() => act((w) => answerFamily(w, true))}>Aceitar e mudar</button>
           </div>
         </Modal>
       )}

@@ -489,3 +489,19 @@ body::before {
 .step.s1::before { content: ""; position: absolute; left: 50%; top: -34px; width: 150px; height: 150px; margin-left: -75px; background: url(/fx/halo.png) center / contain no-repeat; mix-blend-mode: screen; opacity: .55; animation: spin 14s linear infinite; pointer-events: none; }
 .step.s1 > * { position: relative; }
 @keyframes spin { to { transform: rotate(360deg); } }
+
+/* ——— endurance ——— */
+.lapcount.clock { display: flex; flex-direction: column; align-items: flex-start; line-height: 1; }
+.lapcount.clock .dim { font-family: var(--num); font-size: 12px; letter-spacing: 0; margin-top: 4px; }
+.egrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 6px 14px; margin: 8px 0 2px; }
+.ebar { display: grid; gap: 3px; font-size: 12px; }
+.ebar .dim { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cls { display: inline-block; font-family: var(--num); font-size: 10.5px; font-weight: 600; padding: 0 5px; margin-right: 5px; border-radius: 3px; border: 1px solid var(--line); color: var(--muted); vertical-align: 1px; }
+.cls.mine { border-color: var(--team); color: #fff; }
+.pathgrid.fam { grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
+.famcar { display: block; width: 132px; height: 52px; object-fit: contain; margin-bottom: 8px; filter: drop-shadow(0 4px 6px rgba(0,0,0,.45)); }
+.pathcard[aria-pressed="true"] .famcar { transform: translateX(4px); transition: transform .25s ease; }
+@media (prefers-reduced-motion: reduce) { .pathcard[aria-pressed="true"] .famcar { transform: none; } }
+.credit { font-size: 11px; color: var(--muted); opacity: .8; margin-top: 10px; line-height: 1.4; }
+.credit a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.side .credit { padding: 0 12px 10px; }
