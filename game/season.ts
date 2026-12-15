@@ -1,0 +1,666 @@
+import { RNG, clamp } from "./rng";
+import {
+  cat, CHAMP_PRIZE, FACILITIES, isWindow, POINTS, RACE_PRIZE, RULE_POOL, SEASON_END_WEEK, TRAITS, VOTE_WEEK,
+} from "./data";
+import { makeCalendar, makeDriver, ovr, supplierRel, SKILLS } from "./generate";
+import { addFinance, aiFillSeats, genSponsorOffers, money, pushNews } from "./market";
+import { getMods } from "./mods";
+import { carRating, driverNorm, raceRows, weightsFor, type RaceState } from "./sim";
+import type { DevProject, Driver, FacilityKey, InHousePart, PartKey, SuppliedPart, Team, World } from "./types";
+
+export const IN_HOUSE: InHousePart[] = ["chassis", "suspension", "brakes", "electronics"];
+export const SUPPLIED: SuppliedPart[] = ["engine", "gearbox", "clutch", "fuel"];
+
+export function playerTeam(w: World) {
+  return w.teams[w.player.teamId];
+}
+
+export function rngFor(w: World, salt = 0) {
+  const r = new RNG((w.seed ^ (w.year * 7919 + w.week * 104729 + salt * 31337)) >>> 0);
+  return r;
+}
+
+export function bumpSeed(w: World) {
+  const r = new RNG(w.seed + w.week);
+  w.seed = r.int(1, 2 ** 31);
+}
+
+export function syncSuppliedParts(w: World) {
+  const t = playerTeam(w);
+  for (const part of SUPPLIED) {
+    const deal = w.player.suppliers[part];
+    const s = deal ? w.suppliers.find((x) => x.id === deal.supplierId) : null;
+    t.parts[part] = s ? supplierRel(s, t.tier, w.suppliers) : 20;
+  }
+}
+
+// ——— Bloqueios ———
+export function blockers(w: World): string[] {
+  const out: string[] = [];
+  const t = playerTeam(w);
+  const race = currentRace(w);
+  if (race !== null) out.push("Há uma corrida nesta semana. Dispute ou simule o fim de semana.");
+  if (w.player.promotionOffer) out.push("Responda ao convite de promoção de categoria.");
+  if (w.week === VOTE_WEEK && !w.rules.voted) out.push("Vote no regulamento da temporada.");
+  if (w.week === 5) {
+    if (t.driverIds.length < 2) out.push(`Contrate ${2 - t.driverIds.length} piloto(s) antes da primeira etapa.`);
+    const miss = SUPPLIED.filter((p) => !w.player.suppliers[p]);
+    if (miss.length) out.push(`Feche contrato de fornecimento: ${miss.map((p) => ({ engine: "motor", gearbox: "câmbio", clutch: "embreagem", fuel: "combustível" })[p]).join(", ")}.`);
+  }
+  return out;
+}
+
+export function currentRace(w: World): number | null {
+  if (w.phase !== "season") return null;
+  const i = w.calendar.findIndex((e) => e.week === w.week && !e.done);
+  return i >= 0 ? i : null;
+}
+
+export function nextRace(w: World) {
+  return w.calendar.find((e) => !e.done && e.week >= w.week) || null;
+}
+
+// ——— Avanço semanal ———
+export function advanceWeek(w: World): string[] {
+  const b = blockers(w);
+  if (b.length) return b;
+  const rng = rngFor(w, 1);
+  const p = w.player;
+  const mods = getMods(w);
+  const team = playerTeam(w);
+  const scale = cat(team.tier).budgetScale;
+
+  // desenvolvimento
+  for (const dp of p.dev) {
+    dp.weeksLeft -= 1;
+    if (dp.weeksLeft <= 0) finishDev(w, dp, rng);
+  }
+  p.dev = p.dev.filter((d) => d.weeksLeft > 0);
+
+  // obras
+  for (const k of Object.keys(p.facilities) as FacilityKey[]) {
+    const f = p.facilities[k];
+    if (f.building) {
+      f.building.weeksLeft -= 1;
+      if (f.building.weeksLeft <= 0) {
+        f.level = f.building.toLevel;
+        f.building = undefined;
+        pushNews(w, `${FACILITIES[k].name} chegou ao nível ${f.level}`, "good");
+        if (k === "commercial") genSponsorOffers(w, rng);
+      }
+    }
+  }
+
+  // ciclo de 4 semanas: finanças, academy, IA
+  if (w.week % 4 === 0) {
+    monthly(w, rng);
+  }
+
+  // janela de transferências
+  if (isWindow(w.week)) {
+    aiFillSeats(w, rng, w.week === 5);
+    if (w.week === 1) genSponsorOffers(w, rng);
+  }
+
+  // avança o calendário
+  w.week += 1;
+  if (w.week > 52) {
+    w.week = 1;
+    w.year += 1;
+    newYear(w, rng);
+  }
+  if (w.week === 6) {
+    w.phase = "season";
+    applyRules(w);
+    syncSuppliedParts(w);
+    aiFillSeats(w, rng, true);
+    pushNews(w, `Começa a temporada ${w.year} da ${cat(team.tier).name}`, "info", w.rules.active ? `Regra nova: ${w.rules.active.name}.` : undefined);
+  }
+  if (w.week === SEASON_END_WEEK) seasonEnd(w, rng);
+  if (w.week === 47) openWindow(w, rng);
+  if (p.money < -scale * 400 && w.week % 4 === 0) pushNews(w, "Caixa no vermelho", "bad", "Corte custos ou feche novos patrocínios. Dívida alta derruba a reputação.");
+  bumpSeed(w);
+  void mods;
+  return [];
+}
+
+function monthly(w: World, rng: RNG) {
+  const p = w.player;
+  const team = playerTeam(w);
+  const mods = getMods(w);
+  const scale = cat(team.tier).budgetScale;
+  // receitas
+  const spon = p.sponsors.reduce((a, s) => a + s.base / 13, 0);
+  if (spon) addFinance(w, "Patrocínios (parcela)", spon);
+  // custos
+  const sal = team.driverIds.reduce((a, id) => a + (w.drivers[id]?.contract?.salary || 0) / 13, 0);
+  if (sal) addFinance(w, "Salários dos pilotos", -sal * mods.costs);
+  const sup = Object.values(p.suppliers).reduce((a, d) => a + (d?.cost || 0) / 13, 0);
+  if (sup) addFinance(w, "Fornecedores", -sup * mods.costs);
+  const maint = (Object.values(p.facilities).reduce((a, f) => a + f.level, 0) * 2.4 + 6) * Math.pow(scale, 0.75);
+  addFinance(w, "Operação e instalações", -maint * mods.costs);
+  if (p.academy.length) addFinance(w, "Academy", -p.academy.length * 1.5 * Math.pow(scale, 0.5) * mods.costs);
+
+  // academy e evolução durante a temporada
+  const acLvl = p.facilities.academy.level;
+  for (const id of p.academy) {
+    const d = w.drivers[id];
+    if (d) grow(d, 0.035 * (1 + acLvl * 0.18) * mods.driverGrowth, rng);
+  }
+  const simLvl = p.facilities.simulator.level;
+  for (const id of team.driverIds) {
+    const d = w.drivers[id];
+    if (d && d.age <= 27) grow(d, 0.01 * (1 + simLvl * 0.2) * mods.driverGrowth, rng);
+  }
+
+  // IA desenvolve
+  if (w.phase === "season") {
+    for (const t of Object.values(w.teams)) {
+      if (t.isPlayer) continue;
+      const k = rng.pick(["chassis", "suspension", "brakes", "electronics", "engine"] as PartKey[]);
+      t.parts[k] = clamp(t.parts[k] + rng.range(-0.2, 1.4) * (0.5 + t.reputation / 100), 10, 99);
+    }
+  }
+}
+
+function grow(d: Driver, rate: number, rng: RNG) {
+  const o = ovr(d);
+  const room = d.potential - o;
+  if (room <= 0) return;
+  for (const k of SKILLS) {
+    d.skills[k] = clamp(d.skills[k] + Math.max(0, rng.gauss(room * rate, room * rate * 0.6)), 10, 99);
+  }
+}
+
+function newYear(w: World, rng: RNG) {
+  w.phase = "preseason";
+  for (const t of Object.values(w.teams)) t.season = { points: 0, wins: 0, podiums: 0 };
+  for (const d of Object.values(w.drivers)) d.season = { points: 0, wins: 0, podiums: 0, best: 0 };
+  w.calendar = makeCalendar(rng, w.tracks, playerTeam(w).tier);
+  genSponsorOffers(w, rng);
+}
+
+export function openWindow(w: World, rng: RNG) {
+  const p = w.player;
+  p.supplierHaggles = {};
+  for (const d of Object.values(w.drivers)) {
+    d.negotiationsLeft = 3;
+    d.mood = 1;
+  }
+  w.rules.proposals = rng.shuffle(RULE_POOL.slice()).slice(0, 3);
+  w.rules.voted = undefined;
+  newScoutPool(w, rng);
+  p.sponsorOffers = [];
+  genSponsorOffers(w, rng);
+  pushNews(w, "Janela de negociações aberta", "info", "Até o fim de janeiro: contratos de pilotos, patrocínios e fornecedores para a próxima temporada.");
+}
+
+// ——— Regulamento ———
+export function vote(w: World, proposalId: string) {
+  const rng = rngFor(w, 9);
+  const votes: Record<string, number> = {};
+  for (const pr of w.rules.proposals) votes[pr.id] = 0;
+  votes[proposalId] += 1.5; // seu voto
+  for (let i = 0; i < 9; i++) votes[rng.pick(w.rules.proposals).id] += 1;
+  const win = Object.entries(votes).sort((a, b) => b[1] - a[1])[0][0];
+  w.rules.voted = proposalId;
+  w.rules.active = w.rules.proposals.find((x) => x.id === win)!;
+  pushNews(w, `Regulamento aprovado: ${w.rules.active.name}`, win === proposalId ? "good" : "info", `${w.rules.active.desc} Placar: ${Object.entries(votes).map(([k, v]) => `${w.rules.proposals.find((x) => x.id === k)!.name} ${v}`).join(", ")}.`);
+  return { winner: w.rules.active, votes };
+}
+
+function applyRules(w: World) {
+  if (!w.rules.active && w.rules.proposals.length) {
+    w.rules.active = w.rules.proposals[0];
+  }
+}
+
+// ——— Desenvolvimento do carro ———
+export const DEV_FOCUS = {
+  seguro: { weeks: 3, gain: [1, 3] as [number, number], cost: 0.7 },
+  equilibrado: { weeks: 5, gain: [1, 6] as [number, number], cost: 1 },
+  agressivo: { weeks: 7, gain: [-2, 10] as [number, number], cost: 1.35 },
+};
+const DEV_FACILITY: Record<InHousePart, FacilityKey> = {
+  chassis: "windTunnel",
+  suspension: "factory",
+  brakes: "factory",
+  electronics: "simulator",
+};
+
+export function devQuote(w: World, part: InHousePart, focus: keyof typeof DEV_FOCUS) {
+  const t = playerTeam(w);
+  const mods = getMods(w);
+  const f = DEV_FOCUS[focus];
+  const lvl = w.player.facilities[DEV_FACILITY[part]].level;
+  const fb = t.driverIds.map((id) => w.drivers[id]).filter(Boolean);
+  const feedback = fb.length ? fb.reduce((a, d) => a + d.skills.feedback + (d.traits.includes("Engenheiro de Pista") ? 10 : 0), 0) / fb.length : 40;
+  const bonus = (lvl - 1) * 0.7 + (feedback - 50) / 25;
+  const diminishing = t.parts[part] > 80 ? 0.6 : t.parts[part] > 65 ? 0.8 : 1;
+  const lo = Math.round((f.gain[0] + bonus * 0.5) * mods.devGain * diminishing * 10) / 10;
+  const hi = Math.round((f.gain[1] + bonus) * mods.devGain * diminishing * 10) / 10;
+  const cost = Math.round(cat(t.tier).budgetScale * 38 * f.cost * (1 + t.parts[part] / 120) * mods.devCost * (w.rules.active?.devCostMult ?? 1));
+  return { cost, weeks: f.weeks, gain: [lo, hi] as [number, number] };
+}
+
+export function devSlots(w: World) {
+  return 1 + (w.player.facilities.factory.level >= 3 ? 1 : 0) + (w.player.facilities.factory.level >= 5 ? 1 : 0);
+}
+
+export function startDev(w: World, part: InHousePart, focus: keyof typeof DEV_FOCUS) {
+  const p = w.player;
+  if (p.dev.length >= devSlots(w)) return "Todas as linhas de desenvolvimento estão ocupadas. Melhore a Fábrica para ter mais.";
+  if (p.dev.some((d) => d.part === part)) return "Já existe um projeto nessa peça.";
+  const q = devQuote(w, part, focus);
+  if (p.money < q.cost) return "Dinheiro insuficiente para o projeto.";
+  addFinance(w, `Projeto: ${part}`, -q.cost);
+  const dp: DevProject = { id: "dev" + Date.now(), part, focus, weeksTotal: q.weeks, weeksLeft: q.weeks, cost: q.cost, expectedGain: q.gain };
+  p.dev.push(dp);
+  return null;
+}
+
+function finishDev(w: World, dp: DevProject, rng: RNG) {
+  const t = playerTeam(w);
+  const g = Math.round(rng.range(dp.expectedGain[0], dp.expectedGain[1]) * 10) / 10;
+  t.parts[dp.part] = clamp(Math.round((t.parts[dp.part] + g) * 10) / 10, 5, 99);
+  const label = { chassis: "chassi", suspension: "suspensão", brakes: "freios", electronics: "eletrônica" }[dp.part];
+  pushNews(w, g >= 0 ? `Atualização de ${label}: +${g}` : `Projeto de ${label} falhou: ${g}`, g >= 0 ? "good" : "bad");
+}
+
+// ——— Instalações ———
+export function facilityQuote(w: World, k: FacilityKey) {
+  const f = w.player.facilities[k];
+  const t = playerTeam(w);
+  const mods = getMods(w);
+  const L = f.level;
+  const cost = Math.round(110 * Math.pow(L, 1.7) * Math.pow(cat(t.tier).budgetScale, 0.6) * mods.facilityCost);
+  const weeks = Math.round((3 + L * 3) * mods.facilityTime);
+  return { cost, weeks, max: L >= 5 };
+}
+
+export function upgradeFacility(w: World, k: FacilityKey) {
+  const f = w.player.facilities[k];
+  const q = facilityQuote(w, k);
+  if (q.max) return "Nível máximo.";
+  if (f.building) return "Já existe uma obra em andamento aqui.";
+  if (w.player.money < q.cost) return "Dinheiro insuficiente.";
+  addFinance(w, `Obra: ${FACILITIES[k].name}`, -q.cost);
+  f.building = { toLevel: f.level + 1, weeksLeft: q.weeks };
+  return null;
+}
+
+// ——— Academy ———
+export function academyCapacity(w: World) {
+  return w.player.facilities.academy.level * 2;
+}
+
+export function scoutWidth(w: World) {
+  return Math.max(3, 32 - w.player.facilities.scouting.level * 5 - getMods(w).scouting * 4);
+}
+
+export function newScoutPool(w: World, rng: RNG) {
+  const p = w.player;
+  // remove os antigos não contratados
+  for (const id of p.scoutPool) {
+    const d = w.drivers[id];
+    if (d && !d.academy && !d.teamId) delete w.drivers[id];
+  }
+  p.scoutPool = [];
+  const n = 4 + w.player.facilities.scouting.level;
+  const width = scoutWidth(w);
+  const mods = getMods(w);
+  for (let i = 0; i < n; i++) {
+    const d = makeDriver(w, rng, 10, { young: true, level: rng.range(22, 38) });
+    d.potential = clamp(d.potential + (mods.scouting > 0 ? 4 : 0), ovr(d), 97);
+    const lo = clamp(d.potential - rng.int(0, width), ovr(d), 99);
+    d.scoutLo = lo;
+    d.scoutHi = clamp(lo + width, lo, 99);
+    w.drivers[d.id] = d;
+    p.scoutPool.push(d.id);
+  }
+}
+
+export function signYouth(w: World, id: string) {
+  const p = w.player;
+  if (p.academy.length >= academyCapacity(w)) return "Academy cheia. Amplie a Academy para abrir vagas.";
+  const d = w.drivers[id];
+  const cost = youthCost(w, d);
+  if (p.money < cost) return "Dinheiro insuficiente.";
+  addFinance(w, `Academy: ${d.first} ${d.last}`, -cost);
+  d.academy = true;
+  p.academy.push(id);
+  p.scoutPool = p.scoutPool.filter((x) => x !== id);
+  pushNews(w, `${d.first} ${d.last} (${d.age} anos) entra para a Academy`, "good");
+  return null;
+}
+
+export function youthCost(w: World, d: Driver) {
+  return Math.round((8 + (d.scoutHi - 40) * 0.5) * Math.pow(cat(playerTeam(w).tier).budgetScale, 0.5));
+}
+
+export function releaseYouth(w: World, id: string) {
+  const d = w.drivers[id];
+  w.player.academy = w.player.academy.filter((x) => x !== id);
+  if (d) d.academy = false;
+}
+
+// ——— Resultado de corrida ———
+export function applyRace(w: World, st: RaceState) {
+  const ev = w.calendar[st.eventIndex];
+  const rows = raceRows(w, st);
+  const p = w.player;
+  const team = playerTeam(w);
+  const mods = getMods(w);
+  const scale = cat(team.tier).budgetScale;
+  ev.done = true;
+  ev.result = rows;
+  ev.pole = st.quali[0]?.driverId;
+  ev.fastest = st.fastest?.driverId;
+  ev.wet = st.wet;
+  if (ev.pole && w.drivers[ev.pole]) w.drivers[ev.pole].stats.poles += 1;
+
+  let finishedBoth = 0;
+  for (const r of rows) {
+    const d = w.drivers[r.driverId];
+    const t = w.teams[r.teamId];
+    d.stats.races += 1;
+    d.stats.points += r.points;
+    d.season.points += r.points;
+    t.season.points += r.points;
+    if (r.pos === 1) {
+      d.stats.wins += 1;
+      d.season.wins += 1;
+      t.season.wins += 1;
+      if (st.wet) d.stats.wetWins += 1;
+    }
+    if (r.pos >= 1 && r.pos <= 3) {
+      d.stats.podiums += 1;
+      d.season.podiums += 1;
+      t.season.podiums += 1;
+    }
+    if (r.pos && (!d.season.best || r.pos < d.season.best)) d.season.best = r.pos;
+    if (t.isPlayer) {
+      if (r.pos) finishedBoth += 1;
+      // prêmio
+      if (r.pos && r.pos <= 10) addFinance(w, `Premiação ${ordinal(r.pos)} lugar`, RACE_PRIZE[r.pos - 1] * scale * mods.prize);
+      // bônus contratuais
+      const c = d.contract;
+      if (c) {
+        if (r.pos === 1 && c.winBonus) addFinance(w, `Bônus de vitória: ${d.last}`, -c.winBonus);
+        if (r.pos >= 1 && r.pos <= 3 && c.podiumBonus) addFinance(w, `Bônus de pódio: ${d.last}`, -c.podiumBonus);
+        if (r.points && c.pointsBonus) addFinance(w, `Bônus por pontos: ${d.last}`, -c.pointsBonus * r.points);
+      }
+      // patrocínio
+      for (const s of p.sponsors) {
+        for (const o of s.objectives) {
+          if ((o.kind === "win" && r.pos === 1) || (o.kind === "podium" && r.pos >= 1 && r.pos <= 3)) {
+            const sp = w.sponsors.find((x) => x.id === s.sponsorId)!;
+            addFinance(w, `Bônus ${sp.name}`, o.bonus);
+            s.earned += o.bonus;
+          }
+        }
+      }
+      // moral
+      const expectedPos = 10 - (team.reputation / 12);
+      const delta = r.pos ? (expectedPos - r.pos) * 1.2 : -6;
+      d.morale = clamp(Math.round(d.morale + delta + mods.morale * 0.2), 5, 100);
+    }
+  }
+  if (finishedBoth === 2) {
+    for (const s of p.sponsors)
+      for (const o of s.objectives)
+        if (o.kind === "finishBoth") {
+          addFinance(w, `Bônus ${w.sponsors.find((x) => x.id === s.sponsorId)!.name}`, o.bonus);
+          s.earned += o.bonus;
+        }
+  }
+  const win = rows[0];
+  const wd = w.drivers[win.driverId];
+  const track = w.tracks.find((t) => t.id === ev.trackId)!;
+  const mine = rows.filter((r) => r.teamId === team.id);
+  const best = mine.filter((r) => r.pos).sort((a, b) => a.pos - b.pos)[0];
+  pushNews(
+    w,
+    `${track.country}: vitória de ${wd.first} ${wd.last}`,
+    best && best.pos <= 3 ? "good" : best ? "info" : "bad",
+    mine.map((r) => `${w.drivers[r.driverId].last}: ${r.pos ? ordinal(r.pos) : "abandono (" + r.dnf + ")"}`).join(" · "),
+  );
+  return rows;
+}
+
+export function ordinal(n: number) {
+  return `${n}º`;
+}
+
+// ——— Classificações ———
+export function driverStandings(w: World, tier: number) {
+  return Object.values(w.drivers)
+    .filter((d) => d.teamId && w.teams[d.teamId]?.tier === tier)
+    .sort((a, b) => b.season.points - a.season.points || b.season.wins - a.season.wins || b.season.podiums - a.season.podiums);
+}
+export function teamStandings(w: World, tier: number) {
+  return Object.values(w.teams)
+    .filter((t) => t.tier === tier)
+    .sort((a, b) => b.season.points - a.season.points || b.season.wins - a.season.wins);
+}
+
+// ——— Fim de temporada ———
+function simulateOtherTiers(w: World, rng: RNG) {
+  const pt = playerTeam(w).tier;
+  for (let tier = 1; tier <= 10; tier++) {
+    if (tier === pt) continue;
+    const teams = Object.values(w.teams).filter((t) => t.tier === tier);
+    const entries: { d: Driver; t: Team; s: number }[] = [];
+    for (const t of teams) {
+      const car = Object.values(t.parts).reduce((a, b) => a + b, 0) / 8;
+      for (const id of t.driverIds) {
+        const d = w.drivers[id];
+        if (d) entries.push({ d, t, s: car * 0.55 + driverNorm(d, tier, false) * 0.45 });
+      }
+    }
+    for (let r = 0; r < 12; r++) {
+      const res = entries
+        .map((e) => ({ e, v: e.s + rng.gauss(0, 7) - (rng.chance(0.07) ? 100 : 0) }))
+        .sort((a, b) => b.v - a.v);
+      res.forEach((x, i) => {
+        const pts = x.v < -20 ? 0 : POINTS[i] || 0;
+        x.e.d.season.points += pts;
+        x.e.t.season.points += pts;
+        x.e.d.stats.points += pts;
+        x.e.d.stats.races += 1;
+        if (i === 0 && x.v > -20) {
+          x.e.d.stats.wins += 1;
+          x.e.d.season.wins += 1;
+          x.e.t.season.wins += 1;
+        }
+        if (i < 3 && x.v > -20) {
+          x.e.d.stats.podiums += 1;
+          x.e.d.season.podiums += 1;
+        }
+      });
+    }
+  }
+}
+
+function seasonEnd(w: World, rng: RNG) {
+  const p = w.player;
+  const team = playerTeam(w);
+  const mods = getMods(w);
+  const scale = cat(team.tier).budgetScale;
+  w.phase = "offseason";
+  simulateOtherTiers(w, rng);
+
+  for (let tier = 1; tier <= 10; tier++) {
+    const ds = driverStandings(w, tier);
+    const ts = teamStandings(w, tier);
+    if (ds[0]) {
+      ds[0].stats.titles += 1;
+      w.champions.unshift({ year: w.year, tier, driver: `${ds[0].first} ${ds[0].last}`, team: ts[0]?.name || "" });
+    }
+    ts.forEach((t, i) => {
+      t.history.unshift({ year: w.year, tier, pos: i + 1 });
+      const gain = (5.5 - (i + 1)) * 1.1 * (t.isPlayer ? mods.reputationGain : 1);
+      t.reputation = clamp(Math.round(t.reputation + gain), 1, 99);
+    });
+    ds.forEach((d, i) => {
+      d.reputation = clamp(Math.round(d.reputation + (6 - i) * 0.7), 1, 99);
+    });
+  }
+
+  const ts = teamStandings(w, team.tier);
+  const pos = ts.findIndex((t) => t.id === team.id) + 1;
+  addFinance(w, `Premiação do campeonato (${ordinal(pos)})`, CHAMP_PRIZE[pos - 1] * scale * mods.prize);
+  for (const s of p.sponsors) {
+    for (const o of s.objectives) {
+      const sp = w.sponsors.find((x) => x.id === s.sponsorId)!;
+      if (o.kind === "champPos" && pos <= o.target) {
+        addFinance(w, `Meta cumprida: ${sp.name}`, o.bonus);
+        s.earned += o.bonus;
+      }
+      if (o.kind === "points" && team.season.points >= o.target) {
+        addFinance(w, `Meta cumprida: ${sp.name}`, o.bonus);
+        s.earned += o.bonus;
+      }
+    }
+  }
+  const champ = driverStandings(w, team.tier)[0];
+  pushNews(w, `Temporada encerrada: ${team.name} termina em ${ordinal(pos)}`, pos <= 3 ? "good" : "info", champ ? `Campeão de pilotos: ${champ.first} ${champ.last}.` : undefined);
+  if (pos <= 3 && team.tier > 1) {
+    p.promotionOffer = team.tier - 1;
+    pushNews(w, `Convite para a ${cat(team.tier - 1).name}!`, "good", "Aceite para subir de categoria na próxima temporada.");
+  }
+  p.seasonsPlayed += 1;
+
+  evolveDrivers(w, rng);
+  expireContracts(w);
+
+  // carros: nova temporada, regressão à média
+  for (const t of Object.values(w.teams)) {
+    for (const k of Object.keys(t.parts) as PartKey[]) {
+      if (t.isPlayer && SUPPLIED.includes(k as SuppliedPart)) continue;
+      const target = t.isPlayer ? 46 : 38 + t.reputation * 0.28 + rng.gauss(0, 6);
+      t.parts[k] = clamp(Math.round((t.parts[k] * 0.78 + target * 0.22) * 10) / 10, 10, 99);
+    }
+  }
+}
+
+function evolveDrivers(w: World, rng: RNG) {
+  const mods = getMods(w);
+  const playerIds = new Set(playerTeam(w).driverIds);
+  const retiredByTier: Record<number, number> = {};
+  for (const d of Object.values(w.drivers)) {
+    if (d.retired) continue;
+    d.age += 1;
+    const o = ovr(d);
+    let change: number;
+    if (d.age <= 21) change = (d.potential - o) * rng.range(0.15, 0.35);
+    else if (d.age <= 25) change = (d.potential - o) * rng.range(0.1, 0.3);
+    else if (d.age <= 30) change = rng.range(-0.5, 1.5);
+    else if (d.age <= 34) change = rng.range(-1.5, 0.5);
+    else change = rng.range(-3.5, -0.5);
+    if (playerIds.has(d.id) && change > 0) change *= mods.driverGrowth;
+    for (const k of SKILLS) d.skills[k] = clamp(Math.round(d.skills[k] + change + rng.gauss(0, 0.8)), 10, 99);
+    // habilidades adquiridas
+    if (d.stats.wetWins >= 2 && !d.traits.includes("Rei da Chuva") && rng.chance(0.4)) d.traits.push("Rei da Chuva");
+    if (d.season.wins >= 3 && !d.traits.includes("Predador") && rng.chance(0.3)) d.traits.push("Predador");
+    if (d.stats.poles >= 5 && !d.traits.includes("Volta Mágica") && rng.chance(0.25)) d.traits.push("Volta Mágica");
+    if (d.age >= 29 && d.skills.consistency >= 75 && !d.traits.includes("Cabeça Fria") && rng.chance(0.12)) d.traits.push("Cabeça Fria");
+    if (d.stats.titles >= 2 && !d.traits.includes("Queridinho da Mídia") && rng.chance(0.35)) d.traits.push("Queridinho da Mídia");
+    if (d.traits.length > 4) d.traits = d.traits.slice(0, 4);
+    // aposentadoria
+    const tierNow = d.teamId ? w.teams[d.teamId]?.tier ?? 10 : 10;
+    if (!d.academy && ((d.age >= 36 && rng.chance((d.age - 34) * 0.12)) || d.age >= 46 || (d.age >= 27 && !d.teamId && rng.chance(0.25)))) {
+      if (d.id && playerIds.has(d.id) && d.contract && d.contract.untilYear > w.year) continue;
+      d.retired = true;
+      retiredByTier[tierNow] = (retiredByTier[tierNow] || 0) + 1;
+      if (d.teamId) {
+        const t = w.teams[d.teamId];
+        t.driverIds = t.driverIds.filter((x) => x !== d.id);
+        if (t.isPlayer) pushNews(w, `${d.first} ${d.last} anuncia aposentadoria`, "info");
+        d.teamId = null;
+        d.contract = null;
+      }
+    }
+  }
+  // novos talentos entram pela base
+  const total = Object.values(retiredByTier).reduce((a, b) => a + b, 0);
+  for (let i = 0; i < total + 6; i++) {
+    const tier = rng.pick([10, 10, 9, 9, 8, 7, 6, 5, 4, 3]);
+    const d = makeDriver(w, rng, tier, { age: rng.int(16, 21) });
+    w.drivers[d.id] = d;
+  }
+  // limpa aposentados antigos que não interessam mais (mantém tamanho do save)
+  for (const d of Object.values(w.drivers)) {
+    if (d.retired && d.stats.titles === 0 && d.stats.wins < 3) delete w.drivers[d.id];
+  }
+}
+
+function expireContracts(w: World) {
+  const team = playerTeam(w);
+  for (const d of Object.values(w.drivers)) {
+    if (d.contract && d.contract.untilYear <= w.year && d.teamId) {
+      const t = w.teams[d.teamId];
+      if (t?.isPlayer) pushNews(w, `Contrato de ${d.first} ${d.last} terminou`, "bad", "Ele agora é agente livre. Negocie na janela se quiser mantê-lo.");
+      if (t) t.driverIds = t.driverIds.filter((x) => x !== d.id);
+      d.teamId = null;
+      d.contract = null;
+    }
+  }
+  const p = w.player;
+  const keep = p.sponsors.filter((s) => s.untilYear > w.year);
+  for (const s of p.sponsors.filter((s) => s.untilYear <= w.year)) pushNews(w, `Fim do contrato com ${w.sponsors.find((x) => x.id === s.sponsorId)!.name}`, "info");
+  p.sponsors = keep.map((s) => ({ ...s, earned: 0 }));
+  for (const k of SUPPLIED) {
+    const d = p.suppliers[k];
+    if (d && d.untilYear <= w.year) {
+      pushNews(w, `Contrato de ${({ engine: "motor", gearbox: "câmbio", clutch: "embreagem", fuel: "combustível" })[k]} terminou`, "bad", "Feche um novo fornecedor na janela.");
+      delete p.suppliers[k];
+    }
+  }
+  void team;
+}
+
+// ——— Promoção ———
+export function answerPromotion(w: World, accept: boolean) {
+  const p = w.player;
+  const target = p.promotionOffer;
+  p.promotionOffer = null;
+  if (!target || !accept) {
+    pushNews(w, "Convite recusado. A equipe segue na categoria atual.", "info");
+    return;
+  }
+  const team = playerTeam(w);
+  const old = team.tier;
+  const upper = teamStandings(w, target).slice(-1)[0];
+  if (upper) upper.tier = old;
+  team.tier = target;
+  team.reputation = clamp(team.reputation + 8, 1, 99);
+  // carro precisa se adaptar ao novo nível
+  for (const k of IN_HOUSE) team.parts[k] = clamp(Math.round(team.parts[k] * 0.82), 10, 99);
+  // fornecedores fora da faixa caem
+  for (const k of SUPPLIED) {
+    const d = p.suppliers[k];
+    const s = d && w.suppliers.find((x) => x.id === d.supplierId);
+    if (s && (s.minTier > target || s.maxTier < target)) {
+      delete p.suppliers[k];
+      pushNews(w, `${s.name} não atende a nova categoria`, "bad", "Escolha outro fornecedor na janela.");
+    }
+  }
+  syncSuppliedParts(w);
+  pushNews(w, `${team.name} sobe para a ${cat(target).name}!`, "good", upper ? `${upper.name} faz o caminho inverso.` : undefined);
+}
+
+export function hint(w: World) {
+  const t = playerTeam(w);
+  return `${cat(t.tier).name} · ${t.driverIds.length}/2 pilotos · ${money(w.player.money)}`;
+}
+
+export { TRAITS };
+
+export function initWorld(w: World) {
+  const rng = rngFor(w, 77);
+  openWindow(w, rng);
+  w.news = [];
+  pushNews(w, `Bem-vindo, ${w.player.manager}`, "info", "A janela de negociações está aberta. Contrate dois pilotos, feche os quatro fornecedores e busque patrocinadores antes da primeira etapa, em fevereiro.");
+  return w;
+}

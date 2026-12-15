@@ -1,0 +1,95 @@
+"use client";
+import { useState } from "react";
+import { money, releaseDriver } from "@/game/market";
+import { playerTeam } from "@/game/season";
+import type { Driver } from "@/game/types";
+import { useGame } from "../ctx";
+import { DriverCard } from "../DriverCard";
+import Negotiation, { potentialRange } from "../Negotiation";
+import { Modal } from "../ui";
+
+const STATUS = { num1: "1º piloto", num2: "2º piloto", equal: "Igualdade" };
+
+export default function Drivers() {
+  const { world, act, go, toast } = useGame();
+  const team = playerTeam(world);
+  const [neg, setNeg] = useState<Driver | null>(null);
+  const [fire, setFire] = useState<Driver | null>(null);
+  const drivers = team.driverIds.map((id) => world.drivers[id]).filter(Boolean);
+
+  return (
+    <>
+      <div className="page-head">
+        <div>
+          <h1>Pilotos</h1>
+          <p>Contratos, desempenho e moral. Renovações abrem no último ano de contrato.</p>
+        </div>
+        <button className="btn primary" onClick={() => go("mercado")}>Buscar pilotos</button>
+      </div>
+      {drivers.length === 0 && (
+        <div className="panel"><p>Nenhum piloto contratado. A primeira etapa exige dois.</p><button className="btn primary" onClick={() => go("mercado")}>Abrir o mercado</button></div>
+      )}
+      <div className="stack" style={{ gap: 16 }}>
+        {drivers.map((d) => {
+          const [lo, hi] = potentialRange(world, d);
+          const c = d.contract!;
+          const lastYear = c && c.untilYear <= world.year + (world.week >= 47 ? 1 : 0);
+          return (
+            <section key={d.id} className="panel row" style={{ alignItems: "flex-start", gap: 20, flexWrap: "wrap" }}>
+              <DriverCard d={{ ...d, scoutLo: lo, scoutHi: hi }} team={team} />
+              <div style={{ flex: 1, minWidth: 260 }}>
+                <h2>{d.first} {d.last}</h2>
+                <p className="muted">{d.age} anos · {d.nat} · reputação {d.reputation} · moral {d.morale}</p>
+                <div className="grid g2" style={{ marginTop: 10 }}>
+                  <div>
+                    <h3 style={{ fontSize: 15, marginBottom: 6 }}>Contrato</h3>
+                    {c ? (
+                      <table className="t">
+                        <tbody>
+                          <tr><td>Salário</td><td className="r num">{money(c.salary)}</td></tr>
+                          <tr><td>Até</td><td className="r num">{c.untilYear}{lastYear && <span className="warn"> · último ano</span>}</td></tr>
+                          <tr><td>Status</td><td className="r">{STATUS[c.status]}</td></tr>
+                          <tr><td>Bônus vitória / pódio</td><td className="r num">{money(c.winBonus)} / {money(c.podiumBonus)}</td></tr>
+                          <tr><td>Bônus por ponto</td><td className="r num">{money(c.pointsBonus)}</td></tr>
+                          <tr><td>Multa rescisória</td><td className="r num">{money(c.releaseClause)}</td></tr>
+                        </tbody>
+                      </table>
+                    ) : <p className="muted">Sem contrato.</p>}
+                  </div>
+                  <div>
+                    <h3 style={{ fontSize: 15, marginBottom: 6 }}>Números</h3>
+                    <table className="t">
+                      <tbody>
+                        <tr><td>Temporada</td><td className="r num">{d.season.points} pts · {d.season.wins} V · {d.season.podiums} P</td></tr>
+                        <tr><td>Melhor resultado</td><td className="r num">{d.season.best ? `${d.season.best}º` : "—"}</td></tr>
+                        <tr><td>Carreira</td><td className="r num">{d.stats.races} GPs · {d.stats.wins} V · {d.stats.podiums} P</td></tr>
+                        <tr><td>Poles / títulos</td><td className="r num">{d.stats.poles} / {d.stats.titles}</td></tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+                <div className="row" style={{ marginTop: 14 }}>
+                  <button className="btn" disabled={!lastYear} title={lastYear ? "" : "Disponível no último ano de contrato"} onClick={() => setNeg(d)}>Renovar contrato</button>
+                  <button className="btn danger" onClick={() => setFire(d)}>Dispensar</button>
+                </div>
+              </div>
+            </section>
+          );
+        })}
+      </div>
+      {neg && <Negotiation driver={neg} onClose={() => setNeg(null)} />}
+      {fire && (
+        <Modal label="Dispensar piloto" onClose={() => setFire(null)}>
+          <h2>Dispensar {fire.first} {fire.last}?</h2>
+          <p className="muted" style={{ marginTop: 8 }}>
+            A rescisão custa metade do salário de cada temporada restante de contrato ({money(Math.round((fire.contract?.salary || 0) * 0.5 * Math.max(1, (fire.contract?.untilYear || world.year) - world.year + (world.week >= 47 ? 0 : 1))))}). Não dá para desfazer.
+          </p>
+          <div className="row" style={{ justifyContent: "flex-end", marginTop: 16 }}>
+            <button className="btn" onClick={() => setFire(null)}>Manter</button>
+            <button className="btn danger" onClick={() => { act((w) => releaseDriver(w, w.drivers[fire.id])); toast(`${fire.last} foi dispensado.`); setFire(null); }}>Dispensar e pagar rescisão</button>
+          </div>
+        </Modal>
+      )}
+    </>
+  );
+}

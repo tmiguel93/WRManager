@@ -1,0 +1,312 @@
+"use client";
+import { useEffect, useRef } from "react";
+import { buildTrack, pointAt } from "@/game/track";
+import { drawCar, drawParticles, loadSprites, stepParticles, tinted, type Particle } from "@/game/render";
+import type { RaceState } from "@/game/sim";
+import type { Track, World } from "@/game/types";
+import { getScene } from "./TrackCanvas";
+
+export interface RaceView {
+  st: RaceState | null;
+  lapMs: number;
+  paused: boolean;
+  lapStart: number; // performance.now() do início da volta atual
+  follow: string | null;
+  lights: boolean; // largada ainda não aconteceu
+  celebrate: string[] | null; // cores para confete
+}
+
+type CarVis = { dg: number; lat: number; x: number; y: number; ang: number; parked?: { x: number; y: number; ang: number }; pit: number };
+
+export default function RaceCanvas({
+  track,
+  wet,
+  world,
+  view,
+  demo,
+  label,
+}: {
+  track: Pick<Track, "id" | "kind" | "seed">;
+  wet: boolean;
+  world?: World;
+  view?: React.MutableRefObject<RaceView>;
+  demo?: { colors: { primary: string; secondary: string; accent: string }[] };
+  label: string;
+}) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const worldRef = useRef(world);
+  worldRef.current = world;
+  useEffect(() => {
+    const canvas = ref.current!;
+    const world0 = worldRef.current;
+    const g = buildTrack(track.seed, track.kind);
+    const night = track.id === "sin" || track.id === "bah";
+    const garage = world0
+      ? Object.values(world0.teams)
+          .filter((t) => t.tier === world0.teams[world0.player.teamId].tier)
+          .map((t) => t.colors.primary)
+      : undefined;
+    const scene = getScene(track, wet, 2, garage);
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const vis = new Map<string, CarVis>();
+    const ps: Particle[] = [];
+    const spr = loadSprites();
+    const glow = document.createElement("canvas");
+    const gctx = glow.getContext("2d")!;
+    let cam = { x: g.W / 2, y: g.H / 2, z: 1 };
+    let raf = 0;
+    let last = performance.now();
+    let seenLog = 0;
+    let celebrated = false;
+    let lastPhase = 0;
+    const rainDrops: { x: number; y: number; l: number }[] = [];
+    for (let i = 0; i < 160; i++) rainDrops.push({ x: Math.random() * g.W, y: Math.random() * g.H, l: 6 + Math.random() * 8 });
+
+    const resize = () => {
+      const r = canvas.getBoundingClientRect();
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      canvas.width = Math.round(r.width * dpr);
+      canvas.height = Math.round(((r.width * g.H) / g.W) * dpr);
+    };
+    resize();
+    const ro = new ResizeObserver(resize);
+    ro.observe(canvas);
+
+    const emit = (x: number, y: number, kind: Particle["kind"], n: number, color: string, speed = 40, life = 0.8, size = 1.2) => {
+      if (reduce) return;
+      for (let i = 0; i < n; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const v = speed * (0.4 + Math.random());
+        ps.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: life * (0.6 + Math.random() * 0.6), max: life, size: size * (0.6 + Math.random()), color, kind, frame: Math.floor(Math.random() * 4), rot: Math.random() * 6.28 });
+      }
+    };
+
+    const frame = (now: number) => {
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      const ctx = canvas.getContext("2d")!;
+      const v = view?.current;
+      const world = worldRef.current;
+      const st = v?.st || null;
+      // ——— posições ———
+      type Pos = { id: string; x: number; y: number; ang: number; colors: any; player: boolean; brake: number; dnf: boolean; label?: string };
+      const cars: Pos[] = [];
+      if (demo) {
+        const t = now / 1000;
+        demo.colors.forEach((c, i) => {
+          const f = t * (0.035 + (i % 5) * 0.0011) - i * 0.012;
+          const lat = Math.sin(t * 0.7 + i) * 3;
+          const p = pointAt(g, f, lat);
+          const ahead = pointAt(g, f + 0.012, 0);
+          cars.push({ id: String(i), x: p.x, y: p.y, ang: p.ang, colors: c, player: i === 0, brake: Math.abs(ahead.curv) > 0.012 && Math.abs(p.curv) < 0.008 ? 1 : 0, dnf: false });
+        });
+      } else if (st && world && v) {
+        const running = st.cars.filter((c) => !c.dnf);
+        const leader = running.reduce((a, c) => (c.pos < a.pos ? c : a), running[0]);
+        const phase = v.lights || st.lap === 0 ? 0 : st.finished ? 1 : v.paused ? lastPhase : Math.min(1, (now - v.lapStart) / v.lapMs);
+        lastPhase = phase;
+        const sorted = st.cars.slice().sort((a, b) => a.pos - b.pos);
+        sorted.forEach((c, idx) => {
+          const t = world.teams[c.teamId];
+          let s = vis.get(c.driverId);
+          const gap = leader ? c.total - leader.total : 0;
+          if (!s) {
+            s = { dg: gap, lat: 0, x: 0, y: 0, ang: 0, pit: 0 };
+            vis.set(c.driverId, s);
+          }
+          if (c.dnf) {
+            if (!s.parked) {
+              const off = (s.lat >= 0 ? 1 : -1) * 18;
+              const p = pointAt(g, (st.lap === 0 ? 0 : phase) - s.dg / st.baseLap, off);
+              s.parked = { x: p.x, y: p.y, ang: p.ang + 0.6 };
+              emit(p.x, p.y, "smoke", 14, "rgba(220,220,220,A)", 14, 2.4, 3);
+            }
+            if (Math.random() < 0.08) emit(s.parked.x, s.parked.y, "smoke", 1, "rgba(200,200,200,A)", 6, 2.5, 2.4);
+            cars.push({ id: c.driverId, x: s.parked.x, y: s.parked.y, ang: s.parked.ang, colors: t.colors, player: c.player, brake: Math.floor(now / 350) % 2 ? 1 : 0, dnf: true });
+            return;
+          }
+          // suaviza o gap; perda grande (pit) anda devagar pela pit lane
+          const diff = gap - s.dg;
+          const rate = diff > 4 ? 0.022 : 0.12;
+          s.dg += diff * rate;
+          s.pit = diff > 4 ? Math.min(1, s.pit + dt * 2) : Math.max(0, s.pit - dt * 1.5);
+          let f: number;
+          let targetLat: number;
+          if (v.lights || st.lap === 0) {
+            f = -(c.grid) * 0.0052;
+            targetLat = c.grid % 2 ? 4.5 : -4.5;
+            s.lat = targetLat;
+          } else {
+            f = phase - s.dg / st.baseLap;
+            const ahead = sorted[idx - 1];
+            const close = ahead && !ahead.dnf && Math.abs((vis.get(ahead.driverId)?.dg ?? 0) - s.dg) < 0.35;
+            const pp = pointAt(g, f, 0);
+            const raceLine = Math.max(-6, Math.min(6, -pointAt(g, f + 0.006, 0).curv * 900));
+            targetLat = close ? (idx % 2 ? 5 : -5) : raceLine;
+            targetLat = targetLat * (1 - s.pit) + g.pitSide * 23 * s.pit;
+            s.lat += (targetLat - s.lat) * Math.min(1, dt * 4);
+            void pp;
+          }
+          const p = pointAt(g, f, s.lat);
+          const aheadP = pointAt(g, f + 0.01, 0);
+          const brake = Math.abs(aheadP.curv) > 0.011 && Math.abs(p.curv) < 0.009 ? 1 : 0;
+          s.x = p.x;
+          s.y = p.y;
+          s.ang = p.ang;
+          // efeitos contínuos
+          if (st.wet && !v.lights && st.lap > 0 && Math.random() < 0.7) {
+            ps.push({ x: p.x - Math.cos(p.ang) * 7, y: p.y - Math.sin(p.ang) * 7, vx: -Math.cos(p.ang) * 30 + (Math.random() - 0.5) * 12, vy: -Math.sin(p.ang) * 30 + (Math.random() - 0.5) * 12, life: 0.5, max: 0.5, size: 1.6, color: "rgba(220,230,240,A)", kind: "spray" });
+          }
+          if (brake && !st.wet && Math.random() < 0.03 && !reduce) {
+            for (let k = 0; k < 3; k++) ps.push({ x: p.x - Math.cos(p.ang) * 6, y: p.y - Math.sin(p.ang) * 6, vx: -Math.cos(p.ang + (Math.random() - 0.5) * 0.6) * 90, vy: -Math.sin(p.ang + (Math.random() - 0.5) * 0.6) * 90, life: 0.25, max: 0.25, size: 0.6, color: "", kind: "spark" });
+          }
+          const d = world.drivers[c.driverId];
+          cars.push({ id: c.driverId, x: p.x, y: p.y, ang: p.ang, colors: t.colors, player: c.player, brake, dnf: false, label: c.player ? d.last.slice(0, 3).toUpperCase() : undefined });
+        });
+        // eventos novos do rádio
+        for (; seenLog < st.log.length; seenLog++) {
+          const e = st.log[seenLog];
+          const s = e.driverId ? vis.get(e.driverId) : null;
+          if (!s) continue;
+          if (e.kind === "pass") {
+            emit(s.x, s.y, "spark", 22, "", 110, 0.35, 0.8);
+            if (!reduce) ps.push({ x: s.x, y: s.y, vx: 0, vy: 0, life: 0.5, max: 0.5, size: 9, color: "", kind: "flare", rot: Math.random() });
+          }
+          if (e.kind === "error") emit(s.x, s.y, "smoke", 16, "rgba(235,235,235,A)", 18, 1.4, 2.4);
+          if (e.kind === "crash") {
+            emit(s.x, s.y, "spark", 40, "", 150, 0.5, 1);
+            if (!reduce) ps.push({ x: s.x, y: s.y, vx: 0, vy: 0, life: 0.6, max: 0.6, size: 8, color: "#ffb060", kind: "burst", rot: Math.random() * 6.28 });
+          }
+          if (e.kind === "fail") emit(s.x, s.y, "smoke", 24, "rgba(90,90,90,A)", 16, 2.2, 3);
+        }
+        if (v.celebrate && !celebrated && !reduce) {
+          celebrated = true;
+          for (let i = 0; i < 160; i++) {
+            const sp = g.pts[g.startIdx];
+            ps.push({ x: sp.x + (Math.random() - 0.5) * 80, y: sp.y - 40 + (Math.random() - 0.5) * 40, vx: (Math.random() - 0.5) * 140, vy: -Math.random() * 120, life: 3, max: 3, size: 3, color: v.celebrate[i % v.celebrate.length], kind: "confetti" });
+          }
+        }
+      }
+      stepParticles(ps, dt);
+
+      // ——— câmera ———
+      const followId = v?.follow;
+      const fc = followId ? cars.find((c) => c.id === followId) : null;
+      const target = fc ? { x: fc.x, y: fc.y, z: 2.6 } : { x: g.W / 2, y: g.H / 2, z: 1 };
+      const k = reduce ? 1 : Math.min(1, dt * 3);
+      cam = { x: cam.x + (target.x - cam.x) * k, y: cam.y + (target.y - cam.y) * k, z: cam.z + (target.z - cam.z) * k };
+      const S = canvas.width / g.W;
+      // limita a câmera às bordas
+      const halfW = g.W / 2 / cam.z,
+        halfH = g.H / 2 / cam.z;
+      const cx = Math.max(halfW, Math.min(g.W - halfW, cam.x));
+      const cy = Math.max(halfH, Math.min(g.H - halfH, cam.y));
+
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.setTransform(S * cam.z, 0, 0, S * cam.z, canvas.width / 2 - cx * S * cam.z, canvas.height / 2 - cy * S * cam.z);
+      ctx.drawImage(scene, 0, 0, g.W, g.H);
+      drawParticles(ctx, ps.filter((p) => p.kind === "smoke" || p.kind === "spray"), spr);
+      // carros: jogador por cima
+      for (const c of cars.slice().sort((a, b) => Number(a.player) - Number(b.player))) {
+        drawCar(ctx, c.x, c.y, c.ang, c.colors, { player: c.player, brake: c.dnf ? c.brake * 0.9 : c.brake || ((wet && Math.floor(now / 250) % 2 === 0) || night ? 0.35 : 0), scale: c.player ? 1.15 : 1 });
+        if (c.dnf && c.brake) {
+          ctx.fillStyle = "rgba(255,170,40,.9)";
+          ctx.beginPath();
+          ctx.arc(c.x, c.y - 7, 1.6, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        if (c.label) {
+          ctx.font = "700 8px 'Barlow Semi Condensed', sans-serif";
+          ctx.textAlign = "center";
+          ctx.lineWidth = 2.5;
+          ctx.strokeStyle = "rgba(14,17,22,.9)";
+          ctx.strokeText(c.label, c.x, c.y - 10);
+          ctx.fillStyle = "#fff";
+          ctx.fillText(c.label, c.x, c.y - 10);
+        }
+      }
+      drawParticles(ctx, ps.filter((p) => p.kind === "spark" || p.kind === "confetti" || p.kind === "burst" || p.kind === "flare"), spr);
+
+      // ——— bloom: emissivos numa camada de 1/3 de resolução, desfocada e somada (técnica do exemplo 38-bloom do bgfx) ———
+      const gw = Math.max(2, Math.round(canvas.width / 3)),
+        gh = Math.max(2, Math.round(canvas.height / 3));
+      if (glow.width !== gw || glow.height !== gh) {
+        glow.width = gw;
+        glow.height = gh;
+      }
+      gctx.setTransform(1, 0, 0, 1, 0, 0);
+      gctx.clearRect(0, 0, gw, gh);
+      const gs = (S * cam.z) / 3;
+      gctx.setTransform(gs, 0, 0, gs, gw / 2 - cx * gs, gh / 2 - cy * gs);
+      gctx.globalCompositeOperation = "lighter";
+      const gimg = spr.glow && spr.glow.complete && spr.glow.naturalWidth ? spr.glow : null;
+      if (gimg && !reduce) {
+        const red = tinted(gimg, "#ff2a2a");
+        const warm = tinted(gimg, "#ffe2a8");
+        const amber = tinted(gimg, "#ffa020");
+        for (const c of cars) {
+          const bx = c.x - Math.cos(c.ang) * 8,
+            by = c.y - Math.sin(c.ang) * 8;
+          if (c.brake && red && !c.dnf) gctx.drawImage(red, bx - 7, by - 7, 14, 14);
+          if (c.dnf && c.brake && amber) gctx.drawImage(amber, c.x - 8, c.y - 15, 16, 16);
+          // luz de chuva traseira (fórmula não tem farol): acesa à noite, piscando na chuva
+          const rainLight = !c.dnf && ((wet && Math.floor(now / 250) % 2 === 0) || (night && !wet));
+          if (rainLight && red) {
+            gctx.globalAlpha = 0.6;
+            gctx.drawImage(red, bx - 4, by - 4, 8, 8);
+            gctx.globalAlpha = 1;
+          }
+          if (c.player) {
+            const tc = tinted(gimg, c.colors.primary);
+            if (tc) {
+              gctx.globalAlpha = 0.5;
+              gctx.drawImage(tc, c.x - 16, c.y - 16, 32, 32);
+              gctx.globalAlpha = 1;
+            }
+          }
+        }
+        for (const p of ps) {
+          if (p.kind === "spark" && amber) gctx.drawImage(amber, p.x - 4, p.y - 4, 8, 8);
+          if ((p.kind === "burst" || p.kind === "flare") && warm) gctx.drawImage(warm, p.x - p.size * 1.5, p.y - p.size * 1.5, p.size * 3, p.size * 3);
+        }
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.globalCompositeOperation = "lighter";
+        ctx.filter = "blur(5px)";
+        ctx.globalAlpha = 0.9;
+        ctx.drawImage(glow, 0, 0, canvas.width, canvas.height);
+        ctx.filter = "none";
+        ctx.globalAlpha = 0.55;
+        ctx.drawImage(glow, 0, 0, canvas.width, canvas.height);
+        ctx.restore();
+      }
+      // chuva caindo
+      if (wet && !reduce) {
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.strokeStyle = "rgba(190,210,235,.35)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        const sx = canvas.width / g.W;
+        for (const r of rainDrops) {
+          r.y += dt * 520;
+          r.x += dt * 120;
+          if (r.y > g.H) {
+            r.y = -10;
+            r.x = Math.random() * g.W;
+          }
+          ctx.moveTo(r.x * sx, r.y * sx);
+          ctx.lineTo((r.x - r.l * 0.23) * sx, (r.y - r.l) * sx);
+        }
+        ctx.stroke();
+      }
+      raf = requestAnimationFrame(frame);
+    };
+    raf = requestAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+    };
+  }, [track, wet, view, demo]);
+  return <canvas ref={ref} className="racecanvas" role="img" aria-label={label} />;
+}
