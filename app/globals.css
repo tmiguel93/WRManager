@@ -505,3 +505,19 @@ body::before {
 .credit { font-size: 11px; color: var(--muted); opacity: .8; margin-top: 10px; line-height: 1.4; }
 .credit a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .side .credit { padding: 0 12px 10px; }
+
+/* ——— bandeiras ——— */
+.flagbar { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); z-index: 4; display: flex; align-items: baseline; gap: 10px; padding: 7px 16px 8px; border-radius: 6px; font-family: var(--display); color: #14181f; box-shadow: 0 6px 18px rgba(0,0,0,.35); pointer-events: none; white-space: nowrap; }
+.flagbar b { font-size: 17px; font-weight: 800; letter-spacing: .01em; }
+.flagbar span { font-family: var(--body); font-size: 13px; font-weight: 600; opacity: .85; }
+.flagbar.yellow { background: #ffd23f; animation: flagpulse 1s ease-in-out infinite; }
+.flagbar.orange { background: #ff9a3c; }
+.flagbar.red { background: #e5383b; color: #fff; }
+.flagbar.green { background: #2bb673; color: #fff; }
+@keyframes flagpulse { 50% { box-shadow: 0 0 0 4px rgba(255,210,63,.35), 0 6px 18px rgba(0,0,0,.35); } }
+.flagchip { margin-left: 10px; font-family: var(--num); font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 3px; color: #14181f; background: #ffd23f; }
+.flagchip.red { background: #e5383b; color: #fff; }
+.flagchip.orange { background: #ff9a3c; }
+.flaghint { margin: 0 0 10px; padding: 8px 12px; border-left: 3px solid #ffd23f; background: rgba(255,210,63,.08); font-size: 14px; }
+@media (prefers-reduced-motion: reduce) { .flagbar.yellow { animation: none; } }
+.flaglog { color: #ffd23f; font-weight: 600; }

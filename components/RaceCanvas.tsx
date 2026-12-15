@@ -7,6 +7,7 @@ import type { Track, World } from "@/game/types";
 import { getScene } from "./TrackCanvas";
 import { carSprite, DIMS, preloadCars } from "@/game/carSprites";
 import { isEndurance } from "@/game/data";
+import { flagNow } from "@/game/sim";
 
 export interface RaceView {
   st: RaceState | null;
@@ -19,7 +20,7 @@ export interface RaceView {
   night?: number; // 0..1: escuridão (endurance atravessa a noite)
 }
 
-type CarVis = { dg: number; g0: number; g1: number; lap: number; lat: number; x: number; y: number; ang: number; parked?: { x: number; y: number; ang: number }; pit: number };
+type CarVis = { dg: number; g0: number; g1: number; lap: number; lat: number; x: number; y: number; ang: number; parked?: { x: number; y: number; ang: number; side: number }; parkedAt?: number; goneAt?: number; pit: number };
 
 function drawSpriteCar(ctx: CanvasRenderingContext2D, img: HTMLCanvasElement, type: string, x: number, y: number, ang: number, o: { player: boolean; scale: number; ring: string }) {
   const [L] = DIMS[type] || DIMS.formula;
@@ -117,7 +118,9 @@ export default function RaceCanvas({
       const world = worldRef.current;
       const st = v?.st || null;
       // ——— posições ———
-      type Pos = { id: string; x: number; y: number; ang: number; colors: any; player: boolean; brake: number; dnf: boolean; label?: string; teamId: string; tier: number };
+      type Pos = { id: string; x: number; y: number; ang: number; colors: any; player: boolean; brake: number; dnf: boolean; label?: string; teamId: string; tier: number; alpha?: number; tow?: number; side?: number };
+      let sc: { x: number; y: number; ang: number; lights: boolean } | null = null;
+      let zone: { from: number; to: number; color: string } | null = null;
       const cars: Pos[] = [];
       if (demo) {
         const t = now / 1000;
@@ -149,19 +152,29 @@ export default function RaceCanvas({
             s.lap = st.lap;
           }
           if (c.dnf) {
+            // carro já retirado antes de a tela abrir (ou abandonou há muito): não aparece
+            if (!s.parked && c.removed) return;
             if (!s.parked) {
-              const off = (s.lat >= 0 ? 1 : -1) * 18;
-              const p = pointAt(g, (st.lap === 0 ? 0 : phase) - s.dg / st.baseLap, off);
-              s.parked = { x: p.x, y: p.y, ang: p.ang + 0.6 };
-              emit(p.x, p.y, "smoke", 14, "rgba(220,220,220,A)", 14, 2.4, 3);
+              const side = s.lat >= 0 ? 1 : -1;
+              const p = pointAt(g, (st.lap === 0 ? 0 : phase) - s.dg / st.baseLap, side * 18);
+              s.parked = { x: p.x, y: p.y, ang: p.ang + 0.6 * side, side };
+              s.parkedAt = now;
+              emit(p.x, p.y, "smoke", 6, "rgba(220,220,220,A)", 12, 1.6, 1.6);
             }
-            if (Math.random() < 0.08) emit(s.parked.x, s.parked.y, "smoke", 1, "rgba(200,200,200,A)", 6, 2.5, 2.4);
-            cars.push({ id: c.driverId, x: s.parked.x, y: s.parked.y, ang: s.parked.ang, colors: t.colors, player: c.player, brake: Math.floor(now / 350) % 2 ? 1 : 0, dnf: true, teamId: t.id, tier: t.tier });
+            // os fiscais retiram o carro quando a bandeira acaba: some aos poucos
+            if (c.removed && !s.goneAt) s.goneAt = now;
+            const alpha = s.goneAt ? 1 - (now - s.goneAt) / 1500 : 1;
+            if (alpha <= 0) return;
+            const since = now - (s.parkedAt || now);
+            // fumaça só nos primeiros segundos de uma quebra mecânica
+            if (!s.goneAt && c.dnf !== "Acidente" && since < 4000 && Math.random() < 0.06) emit(s.parked.x, s.parked.y, "smoke", 1, "rgba(150,150,150,A)", 5, 1.4, 1.3);
+            cars.push({ id: c.driverId, x: s.parked.x, y: s.parked.y, ang: s.parked.ang, colors: t.colors, player: c.player, brake: Math.floor(now / 350) % 2 ? 1 : 0, dnf: true, teamId: t.id, tier: t.tier, alpha, tow: Math.min(1, Math.max(0, (since - 1500) / 1200)), side: s.parked.side });
             return;
           }
           // posição: interpola a diferença ao longo da volta; quem parou nessa volta passa pela pit lane
           s.dg = st.finished ? gap : s.g0 + (s.g1 - s.g0) * phase;
-          const pitting = c.pitLaps[c.pitLaps.length - 1] === st.lap && !st.finished;
+          const fl = flagNow(st);
+          const pitting = (c.pitLaps[c.pitLaps.length - 1] === st.lap || fl === "red") && !st.finished;
           s.pit = pitting && phase > 0.82 ? Math.min(1, s.pit + dt * 2) : Math.max(0, s.pit - dt * 1.5);
           let f: number;
           let targetLat: number;
@@ -197,6 +210,20 @@ export default function RaceCanvas({
           const atw = world.drivers[c.drv || c.driverId] || d;
           cars.push({ id: c.driverId, x: p.x, y: p.y, ang: p.ang, colors: t.colors, player: c.player, brake, dnf: false, label: c.player ? atw.last.slice(0, 3).toUpperCase() : undefined, teamId: t.id, tier: t.tier });
         });
+        // bandeiras: trecho amarelo e safety car à frente do líder
+        const fl = flagNow(st);
+        const rc = st.rc;
+        if (!v.lights && st.lap > 0 && !st.finished && rc && rc.at != null && (fl === "yellow" || fl === "dyellow" || fl === "slow")) {
+          const w = fl === "slow" ? 0.07 : 0.045;
+          zone = { from: rc.at - w, to: rc.at + w, color: fl === "slow" ? "255,140,30" : "255,214,0" };
+        }
+        if (!v.lights && st.lap > 0 && !st.finished && fl === "sc" && leader) {
+          const lf = phase - (vis.get(leader.driverId)?.dg ?? 0) / st.baseLap;
+          const goingIn = rc && st.lap === rc.until && phase > 0.78;
+          const lat = goingIn ? g.pitSide * 23 * Math.min(1, (phase - 0.78) / 0.15) : 0;
+          const p = pointAt(g, lf + 0.018, lat);
+          sc = { x: p.x, y: p.y, ang: p.ang, lights: !(rc && st.lap === rc.until) };
+        }
         // eventos novos do rádio
         for (; seenLog < st.log.length; seenLog++) {
           const e = st.log[seenLog];
@@ -206,12 +233,12 @@ export default function RaceCanvas({
             emit(s.x, s.y, "spark", 22, "", 110, 0.35, 0.8);
             if (!reduce) ps.push({ x: s.x, y: s.y, vx: 0, vy: 0, life: 0.5, max: 0.5, size: 9, color: "", kind: "flare", rot: Math.random() });
           }
-          if (e.kind === "error") emit(s.x, s.y, "smoke", 16, "rgba(235,235,235,A)", 18, 1.4, 2.4);
+          if (e.kind === "error") emit(s.x, s.y, "smoke", 7, "rgba(235,235,235,A)", 16, 1.1, 1.5);
           if (e.kind === "crash") {
             emit(s.x, s.y, "spark", 40, "", 150, 0.5, 1);
             if (!reduce) ps.push({ x: s.x, y: s.y, vx: 0, vy: 0, life: 0.6, max: 0.6, size: 8, color: "#ffb060", kind: "burst", rot: Math.random() * 6.28 });
           }
-          if (e.kind === "fail") emit(s.x, s.y, "smoke", 24, "rgba(90,90,90,A)", 16, 2.2, 3);
+          if (e.kind === "fail") emit(s.x, s.y, "smoke", 9, "rgba(90,90,90,A)", 14, 1.6, 1.7);
         }
         if (v.celebrate && !celebrated && !reduce) {
           celebrated = true;
@@ -240,6 +267,23 @@ export default function RaceCanvas({
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       ctx.setTransform(S * cam.z, 0, 0, S * cam.z, canvas.width / 2 - cx * S * cam.z, canvas.height / 2 - cy * S * cam.z);
       ctx.drawImage(scene, 0, 0, g.W, g.H);
+      if (zone) {
+        // trecho com amarela / slow zone: faixa pulsando sobre a pista
+        const pulse = 0.42 + 0.16 * Math.sin(now / 180);
+        ctx.save();
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.strokeStyle = `rgba(${zone.color},${pulse.toFixed(3)})`;
+        ctx.lineWidth = 30;
+        ctx.beginPath();
+        for (let k = 0; k <= 24; k++) {
+          const q = pointAt(g, zone.from + ((zone.to - zone.from) * k) / 24, 0);
+          if (k) ctx.lineTo(q.x, q.y);
+          else ctx.moveTo(q.x, q.y);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
       drawParticles(ctx, ps.filter((p) => p.kind === "smoke" || p.kind === "spray"), spr);
       // carros: jogador por cima
       const dark = v?.night ?? 0;
@@ -250,6 +294,23 @@ export default function RaceCanvas({
       }
       for (const c of cars.slice().sort((a, b) => Number(a.player) - Number(b.player))) {
         const spr2 = carSprite(c.teamId, c.tier, c.colors);
+        ctx.globalAlpha = c.alpha ?? 1;
+        if (c.dnf && c.tow) {
+          // caminhão de resgate chegando ao lado do carro parado
+          const side = c.side || 1;
+          const tx = c.x + Math.cos(c.ang + Math.PI / 2) * 11 * side * (2 - c.tow),
+            ty = c.y + Math.sin(c.ang + Math.PI / 2) * 11 * side * (2 - c.tow);
+          ctx.save();
+          ctx.translate(tx, ty);
+          ctx.rotate(c.ang);
+          ctx.fillStyle = "rgba(0,0,0,.35)";
+          ctx.fillRect(-8, -3.4, 17, 8);
+          ctx.fillStyle = "#e8a317";
+          ctx.fillRect(-9, -4, 17, 8);
+          ctx.fillStyle = "#2a2f38";
+          ctx.fillRect(3, -3.2, 4.5, 6.4);
+          ctx.restore();
+        }
         if (spr2) drawSpriteCar(ctx, spr2.img, spr2.type, c.x, c.y, c.ang, { player: c.player, scale: c.player ? 1.12 : 1, ring: "rgba(255,255,255,.9)" });
         else drawCar(ctx, c.x, c.y, c.ang, c.colors, { player: c.player, brake: c.dnf ? c.brake * 0.9 : c.brake || ((wet && Math.floor(now / 250) % 2 === 0) || night ? 0.35 : 0), scale: c.player ? 1.15 : 1 });
         if (c.dnf && c.brake) {
@@ -258,6 +319,7 @@ export default function RaceCanvas({
           ctx.arc(c.x, c.y - 7, 1.6, 0, Math.PI * 2);
           ctx.fill();
         }
+        ctx.globalAlpha = 1;
         if (c.label) {
           ctx.font = "700 8px 'Barlow Semi Condensed', sans-serif";
           ctx.textAlign = "center";
@@ -267,6 +329,17 @@ export default function RaceCanvas({
           ctx.fillStyle = "#fff";
           ctx.fillText(c.label, c.x, c.y - 10);
         }
+      }
+      if (sc) {
+        const scs = carSprite("safety-car", 15, { primary: "#d6dbe2", secondary: "#1b2433", accent: "#ffb300" });
+        if (scs) drawSpriteCar(ctx, scs.img, scs.type, sc.x, sc.y, sc.ang, { player: false, scale: 1, ring: "" });
+        ctx.font = "800 7px 'Barlow Semi Condensed', sans-serif";
+        ctx.textAlign = "center";
+        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = "rgba(14,17,22,.9)";
+        ctx.strokeText("SAFETY CAR", sc.x, sc.y - 11);
+        ctx.fillStyle = "#ffd23f";
+        ctx.fillText("SAFETY CAR", sc.x, sc.y - 11);
       }
       drawParticles(ctx, ps.filter((p) => p.kind === "spark" || p.kind === "confetti" || p.kind === "burst" || p.kind === "flare"), spr);
 
@@ -295,7 +368,7 @@ export default function RaceCanvas({
             gctx.drawImage(red, bx - 5, by - 5, 10, 10);
             gctx.globalAlpha = 1;
           }
-          if (c.dnf && c.brake && amber) gctx.drawImage(amber, c.x - 8, c.y - 15, 16, 16);
+          if (c.dnf && c.brake && amber && (c.alpha ?? 1) > 0.3) gctx.drawImage(amber, c.x - 6, c.y - 12, 12, 12);
           // faróis só nos carros de endurance (fórmula não tem farol)
           if (isEndurance(c.tier) && !c.dnf && dark > 0.2 && warm) {
             const fx = c.x + Math.cos(c.ang) * 10,
@@ -321,6 +394,13 @@ export default function RaceCanvas({
               gctx.globalAlpha = 1;
             }
           }
+        }
+        if (sc && sc.lights && amber) {
+          // barra de luz do safety car piscando
+          const on = Math.floor(now / 260) % 2;
+          const nx = Math.cos(sc.ang + Math.PI / 2) * 2.4,
+            ny = Math.sin(sc.ang + Math.PI / 2) * 2.4;
+          gctx.drawImage(amber, sc.x + (on ? nx : -nx) - 6, sc.y + (on ? ny : -ny) - 6, 12, 12);
         }
         for (const p of ps) {
           if (p.kind === "spark" && amber) gctx.drawImage(amber, p.x - 4, p.y - 4, 8, 8);

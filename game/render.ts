@@ -618,9 +618,11 @@ export function stepParticles(ps: Particle[], dt: number) {
     p.x += p.vx * dt;
     p.y += p.vy * dt;
     if (p.kind === "smoke" || p.kind === "spray") {
-      p.vx *= 0.96;
-      p.vy *= 0.96;
-      p.size *= 1.012;
+      // por segundo, não por quadro: o tamanho final não depende da taxa de quadros do monitor
+      const damp = Math.pow(0.1, dt);
+      p.vx *= damp;
+      p.vy *= damp;
+      p.size *= 1 + dt * 0.45;
     }
     if (p.kind === "spark") {
       p.vx *= 0.9;

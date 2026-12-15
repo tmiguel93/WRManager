@@ -4,7 +4,7 @@ import { cat, isEndurance, weekLabel } from "@/game/data";
 import { lapsFor } from "@/game/generate";
 import { money } from "@/game/market";
 import { applyRace, playerTeam } from "@/game/season";
-import { classPos, COMPOUND, forecast, fmtLap, nextDriver, qualify, raceClock, simulateWhole, startRace, stepLap, tyreLife, type CarState, type Compound, type RaceState } from "@/game/sim";
+import { classPos, COMPOUND, FLAG_LABEL, flagNow, forecast, fmtLap, isNeutral, nextDriver, qualify, raceClock, simulateWhole, startRace, stepLap, tyreLife, type CarState, type Compound, type Flag, type RaceState } from "@/game/sim";
 import type { Strategy } from "@/game/types";
 import { useGame } from "./ctx";
 import RaceCanvas, { type RaceView } from "./RaceCanvas";
@@ -20,6 +20,33 @@ function lapMsFor(st: RaceState | null, speed: Speed) {
   if (st.endurance) return (((st.minutes1x || 60) * 60000) / st.laps) * (1.5 / SPEED_MULT[speed]);
   return (st.baseLap * 1000) / SPEED_MULT[speed];
 }
+/** Sob SC/VSC/FCY o pelotão anda devagar: a volta dura mais na tela. */
+function flagMult(st: RaceState | null) {
+  const f = st ? flagNow(st) : "green";
+  return f === "sc" || f === "vsc" || f === "fcy" ? 1.35 : 1;
+}
+
+function FlagBanner({ st }: { st: RaceState }) {
+  const f: Flag = flagNow(st);
+  const rc = st.rc;
+  const restart = rc?.restart === st.lap && f === "green";
+  if (f === "green" && !restart) return null;
+  const tone = f === "red" ? "red" : restart ? "green" : f === "slow" ? "orange" : "yellow";
+  let sub = "";
+  if (f === "sc") sub = rc && st.lap === rc.until ? (st.endurance ? "sai nesta volta" : "entra nesta volta") : "proibido ultrapassar";
+  else if (f === "vsc") sub = "ritmo controlado";
+  else if (f === "fcy") sub = "80 km/h · box fechado";
+  else if (f === "slow") sub = `80 km/h no trecho ${Math.floor((rc?.at ?? 0) * 3) + 1}`;
+  else if (f === "yellow" || f === "dyellow") sub = `trecho ${Math.floor((rc?.at ?? 0) * 3) + 1}`;
+  else if (f === "red") sub = "corrida suspensa";
+  return (
+    <div className={"flagbar " + tone} role="status" aria-live="polite">
+      <b>{restart ? (rc?.standing ? "Relargada" : "Bandeira verde") : FLAG_LABEL[f]}</b>
+      {sub && <span>{sub}</span>}
+    </div>
+  );
+}
+
 /** Hora do dia e escuridão (0..1) durante uma prova longa. */
 function dayClock(st: RaceState) {
   const { now, total } = raceClock(st);
@@ -94,7 +121,9 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
   const worldRef = useRef(world);
   worldRef.current = world;
   const view = useRef<RaceView>({ st: null, lapMs: 1500, paused: false, lapStart: 0, follow: null, lights: true, celebrate: null, night: 0 });
-  const lapMs = lapMsFor(st, speed);
+  const lapMs = lapMsFor(st, speed) * flagMult(st);
+  const speedRef = useRef(speed);
+  speedRef.current = speed;
   view.current.lapMs = lapMs;
   const clock = st?.endurance ? dayClock(st) : null;
   view.current.night = clock ? clock.dark : 0;
@@ -133,10 +162,17 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
   }
   useEffect(() => {
     if (stage !== "race" || paused || !racing) return;
+    // cada volta dura o seu próprio tempo (mais longa sob neutralização)
+    const dur = () => lapMsFor(stRef.current, speedRef.current) * flagMult(stRef.current);
+    let timer: ReturnType<typeof setTimeout>;
+    const loop = () => {
+      tick();
+      timer = setTimeout(loop, dur());
+    };
     // largada: a primeira volta começa a andar na hora
     if (stRef.current && stRef.current.lap === 0) tick();
-    const id = setInterval(tick, lapMsFor(stRef.current, speed));
-    return () => clearInterval(id);
+    timer = setTimeout(loop, dur());
+    return () => clearTimeout(timer);
   }, [stage, paused, speed, racing]);
 
   // o aviso "Luzes apagadas!" some sozinho
@@ -155,6 +191,19 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
         if (!cur) return;
         for (let i = 0; i < n && !cur.finished; i++) stepLap(worldRef.current, cur);
         view.current.lapStart = performance.now();
+        view.current.st = cur;
+        setSt({ ...cur });
+      },
+      // força um acidente de um carro da IA com a bandeira pedida (sc, vsc, red, fcy, slow, dyellow)
+      crash: (flag: Flag, laps = 3) => {
+        const cur = stRef.current;
+        if (!cur) return;
+        const c = cur.cars.filter((x) => !x.dnf && !x.player).sort((a, b) => a.pos - b.pos)[2];
+        c.dnf = flag === "dyellow" || flag === "slow" ? "Motor" : "Acidente";
+        c.dnfLap = cur.lap;
+        c.dnfAt = 0.3;
+        cur.rc = { flag, until: cur.lap + laps, since: cur.lap + 1, at: 0.3, restart: ["sc", "vsc", "fcy", "red"].includes(flag) ? cur.lap + laps + 1 : undefined, standing: flag === "red" };
+        cur.log.push({ lap: cur.lap, text: `[teste] ${FLAG_LABEL[flag]}`, tone: "flag", kind: "flag" });
         view.current.st = cur;
         setSt({ ...cur });
       },
@@ -414,6 +463,7 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
               </div>
               {stage === "race" && !racing && <StartLights on={lightsOn} out={lightsOut} />}
               {stage === "race" && racing && lightsOut && <StartLights on={0} out />}
+              {stage === "race" && racing && !lightsOut && !st.finished && <FlagBanner st={st} />}
               {st.finished && <div className="flag" aria-hidden="true" />}
             </section>
             {stage === "race" && (
@@ -429,6 +479,20 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
                     )}
                   </div>
                 </div>
+                {!st.finished && (() => {
+                  const f = flagNow(st);
+                  if (!st.endurance && (f === "sc" || f === "vsc" || f === "red")) {
+                    const lane = st.pitLoss * (f === "vsc" ? 0.6 : 0.45);
+                    return (
+                      <p className="flaghint">
+                        {f === "red" ? "Bandeira vermelha: todos trocam pneus no pit lane sem perder tempo." : `${f === "sc" ? "Safety car" : "VSC"}: parar agora custa ~${(lane + (st.stationary ?? 3)).toFixed(0)} s, em vez de ~${(st.pitLoss + (st.stationary ?? 3)).toFixed(0)} s.`}
+                      </p>
+                    );
+                  }
+                  if (st.endurance && f === "fcy") return <p className="flaghint">Full course yellow: box fechado. Pedidos de parada ficam na fila até abrir.</p>;
+                  if (st.endurance && f === "sc") return <p className="flaghint">Safety car: o pit lane custa metade. Boa hora para combustível e troca de piloto.</p>;
+                  return null;
+                })()}
                 {st.endurance && st.cars.filter((c) => c.player).map((c) => {
                   const atw = world.drivers[c.drv!];
                   const life = c.stintLaps! * (c.doubleStint ? 2.15 : 1.2) * (COMPOUND[c.tyre].life / 21);
@@ -543,7 +607,7 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
               <h3>Rádio e direção de prova</h3>
               <div className="log" aria-live="polite">
                 {st.log.slice().reverse().slice(0, 60).map((l, i) => (
-                  <div key={i} className={l.tone === "good" ? "good" : l.tone === "bad" ? "bad" : l.tone === "fast" ? "fast" : ""}>
+                  <div key={i} className={l.tone === "good" ? "good" : l.tone === "bad" ? "bad" : l.tone === "fast" ? "fast" : l.tone === "flag" ? "flaglog" : ""}>
                     <span className="lap">V{l.lap}</span>{l.text}
                   </div>
                 ))}
@@ -554,6 +618,7 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
           <section className="panel tower" aria-label="Torre de tempos">
             <div className="tower-head">
               <span>{clock ? `Hora ${Math.min(Math.floor(clock.now) + 1, clock.total)} de ${clock.total}` : `Volta ${Math.min(st.lap, st.laps)} de ${st.laps}`}</span>
+              {!st.finished && flagNow(st) !== "green" && <span className={"flagchip " + (flagNow(st) === "red" ? "red" : flagNow(st) === "slow" ? "orange" : "yellow")}>{FLAG_LABEL[flagNow(st)]}</span>}
               {st.fastest && <span className="fast">{name(st.fastest.driverId)} {fmtLap(st.fastest.time)}</span>}
             </div>
             {sorted.map((c) => {
