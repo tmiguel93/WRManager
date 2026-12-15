@@ -4,13 +4,33 @@ import { lapsFor, ovr } from "./generate";
 import { getMods } from "./mods";
 import type { Driver, PartKey, RaceResultRow, Strategy, Team, Track, World } from "./types";
 
-export type Compound = "macio" | "médio" | "duro" | "chuva";
+export type Compound = "macio" | "médio" | "duro" | "inter" | "chuva";
 export const COMPOUND: Record<Compound, { delta: number; life: number; color: string; short: string }> = {
   macio: { delta: -0.75, life: 13, color: "#E5484D", short: "M" },
   médio: { delta: 0, life: 21, color: "#F2C230", short: "MD" },
   duro: { delta: 0.55, life: 31, color: "#E9ECEF", short: "D" },
+  inter: { delta: 0, life: 30, color: "#2EA043", short: "I" },
   chuva: { delta: 0, life: 40, color: "#3E8EDE", short: "C" },
 };
+
+export const isSlick = (c: Compound) => c === "macio" || c === "médio" || c === "duro";
+const tyreKind = (c: Compound) => (isSlick(c) ? "slick" : c);
+/**
+ * Quanto o pneu perde na pista com umidade w (0 = seca, 1 = encharcada), como fração da volta seca.
+ * Calibrado pelos pontos de troca da Pirelli: slick → intermediário quando a volta chega a ~110–112%
+ * do ritmo seco; intermediário → chuva perto de ~118%.
+ */
+export function gripFactor(c: Compound, w: number) {
+  if (isSlick(c)) return 1 + 0.6 * w;
+  if (c === "inter") return 1.065 + 0.25 * w;
+  return 1.13 + 0.105 * w;
+}
+export function bestCompound(w: number): Compound {
+  return w < 0.18 ? "médio" : w < 0.45 ? "inter" : "chuva";
+}
+export function trackState(w: number) {
+  return w < 0.06 ? "seca" : w < 0.18 ? "úmida" : w < 0.45 ? "molhada" : w < 0.75 ? "muito molhada" : "encharcada";
+}
 
 export interface CarState {
   driverId: string;
@@ -51,6 +71,16 @@ export interface CarState {
   dnfAt?: number; // onde parou (fração da volta)
   removed?: boolean; // carro já retirado pelos fiscais
   lastStop?: number; // segundos parado no último pit
+  perfWet?: number; // desempenho na chuva (o seco fica em perf)
+  // ——— punições ———
+  tl?: number; // limites de pista excedidos
+  penSec?: number; // segundos a cumprir (no próximo pit ou somados no fim)
+  penDT?: number; // drive-throughs pendentes
+  penSG?: number; // stop & go pendente (segundos)
+  pens?: string[]; // resumo para torre e resultado
+  penTotal?: number; // segundos de punição já somados ao tempo
+  holdBehind?: string; // ordem de equipe: não atacar este piloto
+  swapWith?: string; // ordem de equipe: deixar este piloto passar
 }
 
 // ——— Direção de prova ———
@@ -90,7 +120,7 @@ export interface RaceState {
   baseLap: number;
   pitLoss: number;
   cars: CarState[];
-  log: { lap: number; text: string; tone: "good" | "bad" | "info" | "fast" | "flag"; driverId?: string; kind?: "pass" | "lost" | "error" | "crash" | "fail" | "pit" | "fast" | "finish" | "slowpit" | "flag" }[];
+  log: { lap: number; text: string; tone: "good" | "bad" | "info" | "fast" | "flag" | "pen"; driverId?: string; kind?: "pass" | "lost" | "error" | "crash" | "fail" | "pit" | "fast" | "finish" | "slowpit" | "flag" | "weather" | "pen" | "order" }[];
   rngState: number;
   fastest: { driverId: string; time: number } | null;
   finished: boolean;
@@ -100,6 +130,12 @@ export interface RaceState {
   minutes1x?: number;
   rc?: RaceControl;
   stationary?: number; // tempo parado típico num pit de pneus (s)
+  // ——— clima ———
+  rain?: number; // intensidade da chuva agora (0..1)
+  wetness?: number; // umidade da pista (0..1)
+  rainP?: number; // chance de começar a chover por minuto de prova
+  rainStopP?: number; // chance de parar por minuto
+  teamOrders?: boolean; // ordens permitidas nesta corrida
 }
 
 export const isEnd = (st: RaceState | null | undefined) => !!st?.endurance;
@@ -233,24 +269,36 @@ export function startRace(
   const weights = weightsFor(world, track);
   const mods = getMods(world);
   const rng = new RNG(world.seed + eventIndex * 15485863 + world.year * 7);
-  const base = track.baseLap * (1 + (tier - 1) * 0.03) * (fc.wet ? 1.08 : 1);
+  // ritmo seco; a chuva entra volta a volta pelo pneu e pela umidade da pista
+  const base = track.baseLap * (1 + (tier - 1) * 0.03);
+  const startRain = fc.wet ? rng.range(0.4, 0.9) : 0;
   const pf = world.player.facilities.pitCrew.level;
   // perda no pit lane (entrar, andar a 60–80 km/h e sair), sem contar o tempo parado
   const laneByKind: Record<string, number> = { rua: 17.5, travada: 18.5, mista: 19, rápida: 20.5 };
   const pitLoss = (laneByKind[track.kind] ?? 19) * (world.rules.active?.pitMult ?? 1);
-  if (isEndurance(tier)) return startEndurance(world, eventIndex, quali, strategies, { track, tier, wet: fc.wet, laps, weights, rng });
+  if (isEndurance(tier)) {
+    const es = startEndurance(world, eventIndex, quali, strategies, { track, tier, wet: fc.wet, laps, weights, rng });
+    setupWeather(es, fc.chance, startRain, rng);
+    for (const c of es.cars) if (fc.wet) c.tyre = bestCompound(es.wetness!);
+    return es;
+  }
 
   const cars: CarState[] = quali.map((q, i) => {
     const d = world.drivers[q.driverId];
     const t = world.teams[d.teamId!];
     const car = carRating(t, weights);
-    let perf = car * 0.55 + driverNorm(d, tier, fc.wet) * 0.45;
-    if (t.isPlayer) perf += mods.peak * 100 + (d.morale - 60) * 0.04 + mods.morale * 0.05;
+    let perf = car * 0.55 + driverNorm(d, tier, false) * 0.45;
+    let perfWet = car * 0.55 + driverNorm(d, tier, true) * 0.45;
+    if (t.isPlayer) {
+      const bonus = mods.peak * 100 + (d.morale - 60) * 0.04 + mods.morale * 0.05;
+      perf += bonus;
+      perfWet += bonus;
+    }
     let plan: Compound[];
     let tyre: Compound;
     let mode: CarState["mode"] = "normal";
     if (fc.wet) {
-      tyre = "chuva";
+      tyre = bestCompound(startRain);
       plan = [];
     } else if (t.isPlayer && strategies[d.id]) {
       const s = strategies[d.id];
@@ -268,6 +316,7 @@ export function startRace(
       teamId: t.id,
       player: t.isPlayer,
       perf,
+      perfWet,
       total: i * 0.25,
       lastLap: 0,
       best: 0,
@@ -285,7 +334,7 @@ export function startRace(
     };
   });
 
-  return {
+  const st: RaceState = {
     eventIndex,
     trackId: track.id,
     tier,
@@ -297,15 +346,204 @@ export function startRace(
     stationary: 2.3 + (tier - 1) * 0.2, // elite ~2,3 s; base ~4 s
     rc: { flag: "green", until: 0, since: 0 },
     cars,
-    log: [{ lap: 0, text: fc.wet ? "Pista molhada. Todos largam de pneus de chuva." : "Pista seca. Luzes se apagando…", tone: "info" }],
+    teamOrders: !world.rules.active?.noTeamOrders,
+    log: [{ lap: 0, text: fc.wet ? `Pista ${trackState(startRain)}. Largada de pneus ${bestCompound(startRain) === "inter" ? "intermediários" : "de chuva"}.` : `Pista seca${fc.chance >= 30 ? `, ${fc.chance}% de chance de chuva` : ""}. Luzes se apagando…`, tone: "info" }],
     rngState: rng.s,
     fastest: null,
     finished: false,
     quali,
   };
   void pf;
+  setupWeather(st, fc.chance, startRain, rng);
+  st.rngState = rng.s;
+  return st;
 }
 
+
+// ——— clima dinâmico ———
+/** Uma volta de clima: chuva começa, aumenta, para e volta; a pista molha e seca aos poucos. */
+function stepWeather(st: RaceState, rng: RNG, lapNo: number) {
+  const min = st.baseLap / 60; // minutos de prova nesta volta
+  let rain = st.rain ?? 0;
+  let w = st.wetness ?? 0;
+  if (rain > 0) {
+    if (rng.chance(1 - Math.pow(1 - (st.rainStopP ?? 0.08), min))) {
+      rain = 0;
+      st.log.push({ lap: lapNo, text: "A chuva parou. A pista vai secar aos poucos.", tone: "flag", kind: "weather" });
+    } else {
+      const before = rain;
+      rain = clamp(rain + rng.gauss(0, 0.07 * Math.sqrt(min)), 0.15, 1);
+      if (before < 0.6 && rain >= 0.6) st.log.push({ lap: lapNo, text: "A chuva apertou!", tone: "flag", kind: "weather" });
+      if (before >= 0.45 && rain < 0.45) st.log.push({ lap: lapNo, text: "A chuva diminuiu.", tone: "flag", kind: "weather" });
+    }
+  } else if (rng.chance(1 - Math.pow(1 - (st.rainP ?? 0), min))) {
+    rain = rng.range(0.25, 0.85);
+    st.log.push({ lap: lapNo, text: rain > 0.6 ? "Começou a chover forte!" : "Começou a chover.", tone: "flag", kind: "weather" });
+  }
+  if (rain > 0) w += (Math.min(1, rain * 1.05) - w) * Math.min(1, 0.22 * min);
+  else w = Math.max(0, w - 0.045 * min); // linha seca aparece com os carros passando
+  const wasWet = st.wet;
+  st.rain = rain;
+  st.wetness = w;
+  st.wet = w > 0.45;
+  if (wasWet && !st.wet && rain === 0) st.log.push({ lap: lapNo, text: "Linha seca aparecendo.", tone: "flag", kind: "weather" });
+}
+
+function setupWeather(st: RaceState, chance: number, startRain: number, rng: RNG) {
+  const minutes = (st.laps * st.baseLap) / 60;
+  // chance de chover em algum momento da prova, espalhada por minuto
+  const c = clamp(chance / 100, 0.01, 0.95) * (startRain > 0 ? 0.8 : 0.6);
+  st.rainP = 1 - Math.pow(1 - c, 1 / Math.max(10, minutes));
+  st.rainStopP = st.endurance ? 1 / 35 : 1 / 14;
+  st.rain = startRain;
+  st.wetness = startRain;
+  st.wet = startRain > 0.45;
+  void rng;
+}
+
+/** Troca de pneu por causa do clima: o engenheiro chama quando o ganho paga a parada. */
+function weatherCall(st: RaceState, c: CarState, remaining: number): Compound | null {
+  const w = st.wetness ?? 0;
+  const best = bestCompound(w);
+  if (tyreKind(best) === tyreKind(c.tyre)) return null;
+  const gain = (gripFactor(c.tyre, w) - gripFactor(best, w)) * (c.base ?? st.baseLap);
+  const cost = st.pitLoss + (st.stationary ?? 3);
+  if (gain < 0.6 || gain * Math.min(remaining, 10) < cost * 0.9) return null;
+  if (!isSlick(best)) return best;
+  return c.plan.length ? c.plan[0] : remaining > 14 ? "médio" : "macio";
+}
+
+// ——— punições ———
+function penalize(st: RaceState, c: CarState, lapNo: number, kind: "time" | "dt" | "sg", sec: number, why: string, name: (id: string) => string, rng: RNG) {
+  c.pens = c.pens || [];
+  if (kind === "time") {
+    c.penSec = (c.penSec ?? 0) + sec;
+    c.pens.push(`+${sec} s`);
+  } else if (kind === "dt") {
+    c.penDT = (c.penDT ?? 0) + 1;
+    c.pens.push("DT");
+  } else {
+    c.penSG = (c.penSG ?? 0) + sec;
+    c.pens.push(`S&G ${sec} s`);
+  }
+  const what = kind === "time" ? `${sec} s de punição` : kind === "dt" ? "drive-through" : `stop & go de ${sec} s`;
+  const who = name(atWheel(c));
+  st.log.push({ lap: lapNo, text: `Comissários: ${what} para ${who} (${why}).`, tone: c.player ? "bad" : "pen", driverId: c.driverId, kind: "pen" });
+  void rng;
+}
+
+/** Limites de pista: 3ª vez bandeira preta e branca, 4ª 5 s, 5ª 10 s; o ciclo recomeça. */
+function trackLimits(st: RaceState, c: CarState, lapNo: number, name: (id: string) => string, rng: RNG) {
+  c.tl = (c.tl ?? 0) + 1;
+  const k = ((c.tl - 1) % 6) + 1;
+  if (k === 3) st.log.push({ lap: lapNo, text: `Bandeira preta e branca para ${name(atWheel(c))}: terceira vez fora dos limites da pista.`, tone: c.player ? "bad" : "pen", driverId: c.driverId, kind: "pen" });
+  else if (k === 4) penalize(st, c, lapNo, "time", 5, "limites de pista", name, rng);
+  else if (k === 5) penalize(st, c, lapNo, "time", 10, "limites de pista", name, rng);
+  else if (c.player && k < 3) st.log.push({ lap: lapNo, text: `${name(atWheel(c))} passou dos limites da pista (${k}ª vez). Volta apagada.`, tone: "info", driverId: c.driverId, kind: "pen" });
+}
+
+/** Punições pendentes que se cumprem passando pelo pit lane (drive-through, stop & go). */
+function servePassThrough(st: RaceState, c: CarState, lapNo: number, name: (id: string) => string): number {
+  let t = 0;
+  if (c.penDT) {
+    t += st.pitLoss;
+    st.log.push({ lap: lapNo, text: `${name(atWheel(c))} cumpre o drive-through.`, tone: c.player ? "bad" : "info", driverId: c.driverId, kind: "pen" });
+    c.penDT -= 1;
+  } else if (c.penSG) {
+    t += st.pitLoss + c.penSG;
+    st.log.push({ lap: lapNo, text: `${name(atWheel(c))} cumpre stop & go de ${c.penSG} s.`, tone: c.player ? "bad" : "info", driverId: c.driverId, kind: "pen" });
+    c.penSG = 0;
+  }
+  return t;
+}
+
+/** Na bandeirada, punições de tempo que não foram cumpridas num pit entram no tempo final. */
+function applyLeftoverPenalties(st: RaceState) {
+  for (const c of st.cars) {
+    const left = (c.penSec ?? 0) + (c.penDT ? c.penDT * 20 : 0) + (c.penSG ? c.penSG + 20 : 0);
+    if (left > 0 && !c.dnf) {
+      c.total += left;
+      c.penTotal = (c.penTotal ?? 0) + left;
+      c.penSec = 0;
+      c.penDT = 0;
+      c.penSG = 0;
+    }
+  }
+  const order = st.cars.filter((c) => !c.dnf).sort((a, b) => a.total - b.total);
+  order.forEach((c, i) => (c.pos = i + 1));
+}
+
+// ——— relação entre companheiros e ordens de equipe ———
+const relKey = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
+export function relationOf(world: World, a: string, b: string) {
+  return world.player.relations?.[relKey(a, b)] ?? 60;
+}
+export function bumpRelation(world: World, a: string, b: string, d: number) {
+  const t = world.drivers[a]?.teamId;
+  if (!t || t !== world.player.teamId) return;
+  world.player.relations = world.player.relations || {};
+  world.player.relations[relKey(a, b)] = clamp(relationOf(world, a, b) + d, 0, 100);
+}
+function remainingLaps(st: RaceState) {
+  return st.laps - st.lap;
+}
+
+export type TeamOrder = "swap" | "hold" | "race";
+/** Por que a equipe não pode dar essa ordem agora (ou null se pode). */
+export function teamOrderBlock(world: World, st: RaceState, kind: TeamOrder): string | null {
+  if (st.endurance) return "No endurance a equipe tem um carro só.";
+  if (st.teamOrders === false) return "Regra da temporada: ordens de equipe proibidas.";
+  const mine = st.cars.filter((c) => c.player && !c.dnf);
+  if (mine.length < 2) return "Só há um carro da equipe na pista.";
+  if (kind === "swap" && world.player.pathId === "motivador") return "Seu perfil (Motivador) não manda piloto abrir passagem: o grupo perderia a confiança em você.";
+  if (kind === "swap" && isNeutral(flagNow(st))) return "Sob neutralização ninguém pode trocar de posição.";
+  return null;
+}
+
+/** Dá a ordem. Mexe na moral e na relação dos pilotos; quem perde pode se recusar. */
+export function teamOrder(world: World, st: RaceState, kind: TeamOrder): string {
+  const block = teamOrderBlock(world, st, kind);
+  if (block) return block;
+  const rng = new RNG(st.rngState + st.lap * 31 + kind.length);
+  const [ahead, behind] = st.cars.filter((c) => c.player && !c.dnf).sort((a, b) => a.pos - b.pos);
+  const da = world.drivers[ahead.driverId];
+  const db = world.drivers[behind.driverId];
+  const rel = relationOf(world, da.id, db.id);
+  const soft = world.player.pathId === "estrategista" || world.player.pathId === "pragmatico" ? 0.5 : 1;
+  const nm = (d: typeof da) => `${d.first[0]}. ${d.last}`;
+  if (kind === "race") {
+    behind.holdBehind = undefined;
+    ahead.holdBehind = undefined;
+    st.log.push({ lap: st.lap, text: `Rádio: ${nm(da)} e ${nm(db)} liberados para disputar.`, tone: "info", kind: "order" });
+    return "Pilotos liberados.";
+  }
+  if (kind === "hold") {
+    behind.holdBehind = ahead.driverId;
+    bumpRelation(world, da.id, db.id, -2);
+    db.morale = clamp(db.morale - Math.round(2 * soft), 5, 100);
+    st.log.push({ lap: st.lap, text: `Rádio: manter posições. ${nm(db)} não ataca ${nm(da)}.`, tone: "info", kind: "order" });
+    return "Posições congeladas entre os dois.";
+  }
+  // swap: quem está na frente abre passagem. Primeiro piloto e relação ruim aumentam a chance de recusa.
+  const status = da.contract?.status ?? "equal";
+  let refuse = status === "num1" ? 0.55 : status === "num2" ? 0.05 : 0.25;
+  refuse += (60 - rel) / 200;
+  if (da.morale < 40) refuse += 0.1;
+  refuse = clamp(refuse, 0.02, 0.85);
+  if (rng.chance(refuse)) {
+    bumpRelation(world, da.id, db.id, -12);
+    db.morale = clamp(db.morale - 6, 5, 100);
+    st.log.push({ lap: st.lap, text: `${nm(da)} ignora a ordem: "Não vou abrir!" A relação com ${nm(db)} azedou.`, tone: "bad", driverId: da.id, kind: "order" });
+    return `${da.last} se recusou.`;
+  }
+  ahead.swapWith = behind.driverId;
+  const hit = status === "num2" ? 3 : status === "equal" ? 8 : 14;
+  da.morale = clamp(da.morale - Math.round(hit * soft), 5, 100);
+  db.morale = clamp(db.morale + 3, 5, 100);
+  bumpRelation(world, da.id, db.id, -Math.round(8 * soft));
+  st.log.push({ lap: st.lap, text: `Rádio para ${nm(da)}: "${db.last} é mais rápido que você. Deixe passar."`, tone: "info", driverId: da.id, kind: "order" });
+  return `${da.last} vai abrir passagem.`;
+}
 
 // ——— incidentes e bandeiras ———
 type Incident = { kind: "crash" | "fail" | "spin" | "limp"; car: CarState; at: number };
@@ -431,6 +669,8 @@ export function stepLap(world: World, st: RaceState): RaceState {
     const d = world.drivers[id];
     return `${d.first[0]}. ${d.last}`;
   };
+  stepWeather(st, rng, lapNo);
+  const w = st.wetness ?? 0;
   const flag = flagNow(st, lapNo);
   const neutral = isNeutral(flag);
   const restart = st.rc?.restart === lapNo;
@@ -448,8 +688,14 @@ export function stepLap(world: World, st: RaceState): RaceState {
     if (neutral) {
       t = neutralLap + rng.gauss(0, 0.08);
     } else {
-      t = st.baseLap * (1 + (60 - c.perf) * 0.0006);
-      t += COMPOUND[c.tyre].delta + degTime(c.tyreAge, life);
+      const perfNow = c.perf * (1 - w) + (c.perfWet ?? c.perf) * w;
+      t = st.baseLap * (1 + (60 - perfNow) * 0.0006) * gripFactor(c.tyre, w);
+      t += (isSlick(c.tyre) ? COMPOUND[c.tyre].delta * (1 - w) : 0) + degTime(c.tyreAge, life);
+      // ordem de equipe: quem vai abrir passagem tira o pé
+      if (c.swapWith) {
+        const mate = st.cars.find((x) => x.driverId === c.swapWith && !x.dnf);
+        if (mate && mate.total > c.total) t += Math.min(8, mate.total - c.total) + 0.6;
+      }
       t += c.mode === "atacar" ? -0.32 : c.mode === "poupar" ? 0.42 : 0;
       let sd = 0.22 + (100 - d.skills.consistency) / 220 + (c.mode === "atacar" ? 0.08 : 0);
       if (c.player) sd *= 1 - mods.morale / 200;
@@ -461,10 +707,27 @@ export function stepLap(world: World, st: RaceState): RaceState {
       // largada (ou relargada parada depois da bandeira vermelha)
       const start = rng.gauss(0, 0.9) - (d.traits.includes("Largada Relâmpago") ? 0.9 : 0);
       t += start + 2.5;
+      // largada queimada: o transponder acusa qualquer movimento antes das luzes apagarem
+      if (rng.chance(0.004)) penalize(st, c, lapNo, "time", rng.chance(0.7) ? 5 : 10, "largada queimada", name, rng);
+    }
+    // limites de pista (mais comuns atacando e em pista rápida; quase nada sob neutralização)
+    if (!neutral) {
+      const tlP = 0.03 * (c.mode === "atacar" ? 1.6 : c.mode === "poupar" ? 0.5 : 1) * (1.3 - d.skills.consistency / 100) * (track.kind === "rápida" ? 1.4 : track.kind === "rua" ? 0.35 : 1) * (w > 0.2 ? 0.6 : 1);
+      if (rng.chance(tlP)) trackLimits(st, c, lapNo, name, rng);
+    } else if ((flag === "vsc" || flag === "sc") && rng.chance(0.005)) {
+      penalize(st, c, lapNo, "time", 5, flag === "vsc" ? "abaixo do tempo delta do VSC" : "andou rápido demais atrás do safety car", name, rng);
+    }
+    // punição que se cumpre passando pelo pit lane (não sob safety car)
+    if ((c.penDT || c.penSG) && flag !== "sc" && flag !== "red") {
+      t += servePassThrough(st, c, lapNo, name);
+      c.pitLaps.push(lapNo);
     }
     // erros (quase nunca sob neutralização)
     let errP = 0.005 * ((105 - d.skills.consistency) / 50) * (c.mode === "atacar" ? 1.8 : c.mode === "poupar" ? 0.5 : 1);
-    if (st.wet) errP *= 2.2 - d.skills.wet / 100;
+    // pista molhada pesa conforme o talento na chuva; pneu errado pesa muito mais
+    errP *= 1 + w * (1.3 - d.skills.wet / 100);
+    if (isSlick(c.tyre) && w > 0.2) errP *= 1 + (w - 0.2) * 10;
+    if (c.tyre === "inter" && w > 0.7) errP *= 1.8;
     if (d.traits.includes("Cabeça Fria")) errP *= 0.5;
     if (c.player) errP *= 1 - mods.morale / 100;
     if (neutral) errP *= 0.1;
@@ -500,8 +763,9 @@ export function stepLap(world: World, st: RaceState): RaceState {
     const remaining = st.laps - lapNo;
     if (flag === "red") {
       // bandeira vermelha: todos no pit lane, troca de pneus liberada sem perder tempo
-      if (c.tyreAge > 3 || (st.wet ? c.tyre !== "chuva" : c.tyre === "chuva")) {
-        const nt: Compound = st.wet ? "chuva" : remaining > 14 ? "médio" : "macio";
+      const bc = bestCompound(w);
+      if (c.tyreAge > 3 || tyreKind(c.tyre) !== tyreKind(bc)) {
+        const nt: Compound = !isSlick(bc) ? bc : remaining > 14 ? "médio" : "macio";
         if (c.plan.length) c.plan.shift();
         c.tyre = nt;
         c.tyreAge = 0;
@@ -511,6 +775,12 @@ export function stepLap(world: World, st: RaceState): RaceState {
       pitNow = true;
       next = c.pitRequest;
       c.pitRequest = null;
+    } else if (remaining > 1 && weatherCall(st, c, remaining)) {
+      // clima: o engenheiro chama para o pneu certo
+      next = weatherCall(st, c, remaining)!;
+      pitNow = true;
+      if (isSlick(next) && c.plan[0] === next) c.plan.shift();
+      if (c.player) st.log.push({ lap: lapNo, text: `Engenheiro: box! Pista ${trackState(w)}, pneus ${next === "inter" ? "intermediários" : next === "chuva" ? "de chuva" : next} agora.`, tone: "info", driverId: c.driverId, kind: "pit" });
     } else if (!c.player || c.plan.length) {
       const wornOut = c.tyreAge >= life * 0.92;
       // sob SC/VSC a parada fica barata: quem está perto da janela aproveita
@@ -520,7 +790,7 @@ export function stepLap(world: World, st: RaceState): RaceState {
           pitNow = true;
           next = c.plan.shift()!;
         }
-      } else if (!c.plan.length && c.tyreAge > life * 1.15 && remaining > 4 && !st.wet) {
+      } else if (!c.plan.length && c.tyreAge > life * 1.15 && remaining > 4 && isSlick(c.tyre) && w < 0.18) {
         pitNow = true;
         next = remaining > 14 ? "médio" : "macio";
       }
@@ -529,6 +799,16 @@ export function stepLap(world: World, st: RaceState): RaceState {
       const lane = st.pitLoss * laneFactor + rng.gauss(0, 0.4);
       let stop = stationaryTime(st, c, world, rng);
       if (c.player) stop += mods.pitLoss;
+      // punição de tempo é cumprida parada, antes de a equipe tocar no carro
+      if (c.penSec) {
+        if (c.player) st.log.push({ lap: lapNo, text: `${name(c.driverId)} cumpre ${c.penSec} s de punição no box.`, tone: "bad", driverId: c.driverId, kind: "pen" });
+        stop += c.penSec;
+        c.penSec = 0;
+      }
+      // infrações no pit lane
+      if (rng.chance(0.01)) penalize(st, c, lapNo, rng.chance(0.75) ? "time" : "dt", 5, "excesso de velocidade no pit lane", name, rng);
+      const unsafeP = c.player ? 0.012 - world.player.facilities.pitCrew.level * 0.003 : 0.007;
+      if (rng.chance(unsafeP)) penalize(st, c, lapNo, "time", 5, "liberação insegura do box", name, rng);
       const slowP = c.player ? 0.06 - world.player.facilities.pitCrew.level * 0.012 : 0.045;
       let slowNote = "";
       if (rng.chance(slowP)) {
@@ -552,7 +832,9 @@ export function stepLap(world: World, st: RaceState): RaceState {
           kind: "pit",
         });
     } else {
-      const wear = c.mode === "atacar" ? 1.25 : c.mode === "poupar" ? 0.8 : 1;
+      let wear = c.mode === "atacar" ? 1.25 : c.mode === "poupar" ? 0.8 : 1;
+      if (!isSlick(c.tyre) && w < 0.15) wear *= 2.2; // pneu de chuva superaquece no seco
+      if (isSlick(c.tyre) && w > 0.3) wear *= 0.7;
       c.tyreAge += neutral ? 0.45 : wear;
     }
     c.lastLap = t;
@@ -575,6 +857,11 @@ export function stepLap(world: World, st: RaceState): RaceState {
         me.total = ahead.total + rng.range(0.2, 0.5);
         continue;
       }
+      // ordem de equipe "manter posições": não ataca o companheiro
+      if (me.holdBehind === ahead.driverId && !aheadPitted) {
+        me.total = ahead.total + rng.range(0.4, 0.9);
+        continue;
+      }
       const da = world.drivers[ahead.driverId];
       const dm = world.drivers[me.driverId];
       let chance = track.overtaking * 0.55 + (dm.skills.racecraft - da.skills.racecraft) / 160 + (ahead.total - me.total) * 0.12;
@@ -584,7 +871,26 @@ export function stepLap(world: World, st: RaceState): RaceState {
       if (lapNo === 1) chance += 0.25;
       if (restart) chance += 0.15;
       if (flag === "yellow" || flag === "dyellow") chance *= 0.6;
+      // disputa roda a roda pode acabar em toque
+      if (!aheadPitted) {
+        const mates = me.teamId === ahead.teamId;
+        const rel = mates ? relationOf(world, me.driverId, ahead.driverId) : 60;
+        const contactP = 0.007 * (me.mode === "atacar" ? 1.6 : 1) * (1 + w) * (lapNo === 1 ? 2 : 1) * (mates && rel < 35 ? 3 : 1);
+        if (rng.chance(contactP)) {
+          const loss = rng.range(2, 6);
+          ahead.total += loss;
+          const verdict = rng.next();
+          if (verdict < 0.45) penalize(st, me, lapNo, "time", rng.chance(0.6) ? 5 : 10, `causou colisão com ${name(ahead.driverId)}`, name, rng);
+          else st.log.push({ lap: lapNo, text: `Toque entre ${name(me.driverId)} e ${name(ahead.driverId)}. Comissários: incidente de corrida, sem punição.`, tone: me.player || ahead.player ? "info" : "pen", driverId: me.driverId, kind: "pen" });
+          if (rng.chance(0.15)) {
+            ahead.pitRequest = isSlick(ahead.tyre) ? (remainingLaps(st) > 14 ? "médio" : "macio") : ahead.tyre;
+            st.log.push({ lap: lapNo, text: `${name(ahead.driverId)} furou o pneu no toque e vai ao box.`, tone: ahead.player ? "bad" : "info", driverId: ahead.driverId, kind: "error" });
+          }
+          if (mates) bumpRelation(world, me.driverId, ahead.driverId, -10);
+        }
+      }
       if (rng.chance(clamp(chance, 0.05, 0.97))) {
+        if ((flag === "yellow" || flag === "dyellow") && !aheadPitted && rng.chance(0.1)) penalize(st, me, lapNo, "time", 10, "ultrapassagem sob bandeira amarela", name, rng);
         if (me.player && !aheadPitted) st.log.push({ lap: lapNo, text: `${name(me.driverId)} passou ${name(ahead.driverId)}.`, tone: "good", driverId: me.driverId, kind: "pass" });
         if (ahead.player && !aheadPitted) st.log.push({ lap: lapNo, text: `${name(ahead.driverId)} foi ultrapassado por ${name(me.driverId)}.`, tone: "bad", driverId: me.driverId, kind: "lost" });
         order[i - 1] = me;
@@ -594,6 +900,21 @@ export function stepLap(world: World, st: RaceState): RaceState {
         me.total = ahead.total + rng.range(0.2, 0.6);
       }
     }
+  }
+  // ordem de equipe "trocar posições": quem estava na frente deixa passar
+  for (const c of order) {
+    if (!c.swapWith) continue;
+    const mate = order.find((x) => x.driverId === c.swapWith);
+    if (mate && order.indexOf(c) < order.indexOf(mate)) {
+      c.total = mate.total + rng.range(0.3, 0.7);
+      const i1 = order.indexOf(c),
+        i2 = order.indexOf(mate);
+      order[i1] = mate;
+      order[i2] = c;
+      order.sort((a, b) => a.total - b.total);
+    }
+    if (mate) st.log.push({ lap: lapNo, text: `Ordem cumprida: ${name(c.driverId)} abre passagem para ${name(mate.driverId)}.`, tone: "info", driverId: mate.driverId, kind: "order" });
+    c.swapWith = undefined;
   }
   order.forEach((c, i) => (c.pos = i + 1));
 
@@ -612,9 +933,12 @@ export function stepLap(world: World, st: RaceState): RaceState {
 
   if (lapNo >= st.laps) {
     st.finished = true;
-    const w = order2[0];
+    applyLeftoverPenalties(st);
+    st.cars.filter((c) => c.dnf).forEach((c, i, arr) => (c.pos = st.cars.length - arr.length + i + 1));
+    const win = st.cars.find((c) => c.pos === 1 && !c.dnf);
     const under = flagNow(st, lapNo);
-    if (w) st.log.push({ lap: lapNo, text: `Bandeirada${under === "sc" ? " atrás do safety car" : ""}! ${name(w.driverId)} vence.`, tone: "good", driverId: w.driverId, kind: "finish" });
+    for (const c of st.cars) if (c.penTotal && !c.dnf) st.log.push({ lap: lapNo, text: `${name(c.driverId)} tem ${c.penTotal} s somados ao tempo final (punição não cumprida).`, tone: c.player ? "bad" : "pen", driverId: c.driverId, kind: "pen" });
+    if (win) st.log.push({ lap: lapNo, text: `Bandeirada${under === "sc" ? " atrás do safety car" : ""}! ${name(win.driverId)} vence.`, tone: "good", driverId: win.driverId, kind: "finish" });
   }
   st.rngState = rng.s;
   return st;
@@ -643,6 +967,7 @@ export function raceRows(world: World, st: RaceState): RaceResultRow[] {
       dnf: c.dnf || undefined,
       gap,
       best: c.best,
+      pen: c.penTotal || undefined,
     };
   });
 }
@@ -679,7 +1004,7 @@ function startEndurance(
     const t = owner && owner.teamId ? world.teams[owner.teamId] : null;
     if (!t) return;
     const crew = t.driverIds.filter((id) => world.drivers[id]);
-    const base = track.baseLap * (cat(t.tier).classFactor || 1) * (wet ? 1.08 : 1);
+    const base = track.baseLap * (cat(t.tier).classFactor || 1);
     const s = t.isPlayer ? strategies[crew[0]] : undefined;
     const startIdx = s?.startDriver != null && crew[s.startDriver] ? s.startDriver : 0;
     const stintLaps = stintLapsFor(base);
@@ -732,7 +1057,7 @@ function startEndurance(
     laps,
     lap: 0,
     wet,
-    baseLap: track.baseLap * Math.min(...classes.map((x) => cat(x).classFactor || 1)) * (wet ? 1.08 : 1),
+    baseLap: track.baseLap * Math.min(...classes.map((x) => cat(x).classFactor || 1)),
     pitLoss: 24 * (world.rules.active?.pitMult ?? 1), // pit lane longo do endurance, sem o tempo parado
     rc: { flag: "green", until: 0, since: 0 },
     cars,
@@ -764,6 +1089,8 @@ function stepEndurance(world: World, st: RaceState): RaceState {
     return d ? `${d.first[0]}. ${d.last}` : "?";
   };
   const fieldSize = st.cars.length;
+  stepWeather(st, rng, lapNo);
+  const w = st.wetness ?? 0;
   const flag = flagNow(st, lapNo);
   const neutral = isNeutral(flag);
   const incidents: Incident[] = [];
@@ -774,13 +1101,14 @@ function stepEndurance(world: World, st: RaceState): RaceState {
     const id = c.drv!;
     const d = world.drivers[id];
     const fat = c.fatigue![id] ?? 0;
-    const perf = c.carPerf! + driverNorm(d, c.cls!, st.wet) * 0.45 - fat * fat * 6 + (c.player ? (d.morale - 60) * 0.04 : 0);
+    const dn = driverNorm(d, c.cls!, false) * (1 - w) + driverNorm(d, c.cls!, true) * w;
+    const perf = c.carPerf! + dn * 0.45 - fat * fat * 6 + (c.player ? (d.morale - 60) * 0.04 : 0);
     const life = c.stintLaps! * (c.doubleStint ? 2.15 : 1.2) * (COMPOUND[c.tyre].life / 21);
     let t: number;
     if (neutral) t = neutralLap + rng.gauss(0, 0.1);
     else {
-      t = c.base! * (1 + (60 - perf) * 0.0006);
-      t += COMPOUND[c.tyre].delta * 0.6 + degTime(c.tyreAge, life) * (c.base! / 90) * (c.doubleStint ? 0.8 : 1);
+      t = c.base! * (1 + (60 - perf) * 0.0006) * gripFactor(c.tyre, w);
+      t += (isSlick(c.tyre) ? COMPOUND[c.tyre].delta * 0.6 * (1 - w) : 0) + degTime(c.tyreAge, life) * (c.base! / 90) * (c.doubleStint ? 0.8 : 1);
       t += c.mode === "atacar" ? -0.32 : c.mode === "poupar" ? 0.42 : 0;
       t += rng.gauss(0, 0.3 + (100 - d.skills.consistency) / 200 + fat * 0.4);
       // tráfego: carros mais lentos e mais rápidos na mesma pista
@@ -789,9 +1117,26 @@ function stepEndurance(world: World, st: RaceState): RaceState {
       if (flag === "yellow" || flag === "dyellow") t += 0.6;
     }
     if (lapNo === 1) t += rng.gauss(0, 0.9) + 2.5;
+    // punições do endurance: limites de pista, velocidade sob FCY/slow zone, toque no tráfego
+    if (!neutral && flag !== "slow") {
+      if (rng.chance(0.004 * (c.mode === "atacar" ? 1.6 : 1) * (1.3 - d.skills.consistency / 100))) trackLimits(st, c, lapNo, name, rng);
+      if (rng.chance(0.0007 * (1 + w))) {
+        if (rng.chance(0.5)) penalize(st, c, lapNo, "dt", 0, "causou colisão no tráfego", name, rng);
+        else if (c.player) st.log.push({ lap: lapNo, text: `Toque de ${name(id)} com um carro mais lento. Incidente de corrida.`, tone: "info", driverId: c.driverId, kind: "pen" });
+        t += rng.range(1, 4);
+      }
+    } else if ((flag === "fcy" || flag === "slow") && rng.chance(0.0015)) {
+      penalize(st, c, lapNo, rng.chance(0.6) ? "dt" : "sg", 30, flag === "fcy" ? "acima de 80 km/h no full course yellow" : "acima de 80 km/h na slow zone", name, rng);
+    }
+    if ((c.penDT || c.penSG) && flag !== "sc" && flag !== "fcy") {
+      t += servePassThrough(st, c, lapNo, name);
+      c.pitLaps.push(lapNo);
+    }
     // erros (o cansaço pesa)
     let errP = 0.004 * ((105 - d.skills.consistency) / 50) * (c.mode === "atacar" ? 1.8 : c.mode === "poupar" ? 0.5 : 1) * (1 + fat * 2.5);
-    if (st.wet) errP *= 2.2 - d.skills.wet / 100;
+    errP *= 1 + w * (1.3 - d.skills.wet / 100);
+    if (isSlick(c.tyre) && w > 0.2) errP *= 1 + (w - 0.2) * 10;
+    if (c.tyre === "inter" && w > 0.7) errP *= 1.8;
     if (d.traits.includes("Cabeça Fria")) errP *= 0.5;
     if (neutral) errP *= 0.1;
     const at = rng.next();
@@ -849,11 +1194,14 @@ function stepEndurance(world: World, st: RaceState): RaceState {
     const cheapSC = flag === "sc" && !c.player && c.fuel! < c.stintLaps! * 0.5;
     // FCY: box fechado (só parada de emergência por combustível)
     const pitClosed = flag === "fcy" && !needFuel;
-    if ((needFuel || c.pitRequest || c.swapRequest || tired || cheapSC) && remaining > 0 && !pitClosed) {
+    const weatherPit = remaining > 1 && !!weatherCall(st, c, remaining);
+    if (weatherPit && c.player && !c.pitRequest && !pitClosed) st.log.push({ lap: lapNo, text: `Engenheiro: box! Pista ${trackState(w)}, hora de trocar de pneu.`, tone: "info", driverId: c.driverId, kind: "pit" });
+    if ((needFuel || c.pitRequest || c.swapRequest || tired || cheapSC || weatherPit) && remaining > 0 && !pitClosed) {
       const fuelPart = needFuel || c.fuel! < c.stintLaps! * 0.6;
       // reabastecimento: ~35 s para um tanque cheio (WEC), proporcional ao que foi gasto
       const fuelTime = fuelPart ? Math.max(8, 35 * (1 - Math.max(0, c.fuel!) / c.stintLaps!)) : 0;
-      const tyreDue = c.pitRequest || (st.wet ? c.tyre !== "chuva" : c.tyre === "chuva") || c.tyreAge >= life * 0.8;
+      const wcall = weatherCall(st, c, remaining);
+      const tyreDue = c.pitRequest || wcall || c.tyreAge >= life * 0.8;
       // pneus só depois do reabastecimento, com uma pistola por vez: ~17 s
       let tyreTime = tyreDue ? 17 + Math.abs(rng.gauss(0, 1)) : 0;
       if (c.player && tyreDue) tyreTime -= world.player.facilities.pitCrew.level * 0.6;
@@ -870,13 +1218,19 @@ function stepEndurance(world: World, st: RaceState): RaceState {
           st.log.push({ lap: lapNo, text: `Parada lenta: ${rng.pick(["engate de combustível travou", "porca de roda presa", "demora no cinto do piloto"])} (+${extra.toFixed(1)} s).`, tone: "bad", driverId: c.driverId, kind: "slowpit" });
         }
       }
+      if (c.penSec) {
+        if (c.player) st.log.push({ lap: lapNo, text: `Carro #${c.grid} cumpre ${c.penSec} s de punição no box.`, tone: "bad", driverId: c.driverId, kind: "pen" });
+        stop += c.penSec;
+        c.penSec = 0;
+      }
+      if (rng.chance(0.0015)) penalize(st, c, lapNo, "dt", 0, "excesso de velocidade no pit lane", name, rng);
       const lane = st.pitLoss * laneFactor + rng.gauss(0, 0.8);
       const loss = lane + stop;
       c.lastStop = stop;
       t += loss;
       if (fuelPart) c.fuel = c.stintLaps!;
       if (tyreDue) {
-        c.tyre = c.pitRequest || (st.wet ? "chuva" : c.tyre === "chuva" ? "médio" : c.tyre);
+        c.tyre = c.pitRequest || wcall || (tyreKind(c.tyre) !== tyreKind(bestCompound(w)) ? bestCompound(w) : c.tyre);
         c.tyreAge = 0;
       } else c.tyreAge += 1;
       const from = id;
@@ -924,7 +1278,8 @@ function stepEndurance(world: World, st: RaceState): RaceState {
   }
   if (lapNo >= st.laps) {
     st.finished = true;
-    const w = order.find((c) => c.cls === st.tier);
+    applyLeftoverPenalties(st);
+    const w = st.cars.filter((c) => !c.dnf && c.cls === st.tier).sort((a, b) => a.total - b.total)[0];
     if (w) st.log.push({ lap: lapNo, text: `Bandeirada! Carro #${w.grid} (${w.crew!.map(name).join(" / ")}) vence a classe.`, tone: "good", driverId: w.driverId, kind: "finish" });
   }
   st.rngState = rng.s;
@@ -960,6 +1315,7 @@ function enduranceRows(world: World, st: RaceState): RaceResultRow[] {
         best: c.best,
         crew: c.crew,
         cls,
+        pen: c.penTotal || undefined,
       });
     });
     dnf.forEach((c) => out.push({ driverId: c.driverId, teamId: c.teamId, pos: 0, grid: c.grid, points: 0, dnf: c.dnf!, gap: c.dnf!, best: c.best, crew: c.crew, cls }));

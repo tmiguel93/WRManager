@@ -74,7 +74,9 @@ export default function RaceCanvas({
           .map((t) => t.colors.primary)
       : undefined;
     const big = track.kind === "endurance";
-    const scene = getScene(track, wet, big ? 1.2 : 2, garage);
+    // pista seca e molhada pré-desenhadas; na corrida, a molhada entra conforme a umidade
+    const scene = getScene(track, demo ? wet : false, big ? 1.2 : 2, garage);
+    const sceneWet = demo ? null : getScene(track, true, big ? 1.2 : 2, garage);
     preloadCars();
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const vis = new Map<string, CarVis>();
@@ -117,6 +119,9 @@ export default function RaceCanvas({
       const v = view?.current;
       const world = worldRef.current;
       const st = v?.st || null;
+      const wetness = st ? (st.wetness ?? (st.wet ? 0.7 : 0)) : wet ? 0.7 : 0;
+      const rainNow = st ? (st.rain ?? (st.wet ? 0.7 : 0)) : wet ? 0.7 : 0;
+      const wetLook = wetness > 0.3;
       // ——— posições ———
       type Pos = { id: string; x: number; y: number; ang: number; colors: any; player: boolean; brake: number; dnf: boolean; label?: string; teamId: string; tier: number; alpha?: number; tow?: number; side?: number };
       let sc: { x: number; y: number; ang: number; lights: boolean } | null = null;
@@ -200,10 +205,10 @@ export default function RaceCanvas({
           s.y = p.y;
           s.ang = p.ang;
           // efeitos contínuos
-          if (st.wet && !v.lights && st.lap > 0 && Math.random() < 0.7) {
+          if (wetness > 0.25 && !v.lights && st.lap > 0 && Math.random() < 0.15 + wetness * 0.6) {
             ps.push({ x: p.x - Math.cos(p.ang) * 7, y: p.y - Math.sin(p.ang) * 7, vx: -Math.cos(p.ang) * 30 + (Math.random() - 0.5) * 12, vy: -Math.sin(p.ang) * 30 + (Math.random() - 0.5) * 12, life: 0.5, max: 0.5, size: 1.6, color: "rgba(220,230,240,A)", kind: "spray" });
           }
-          if (brake && !st.wet && Math.random() < 0.03 && !reduce) {
+          if (brake && wetness < 0.2 && Math.random() < 0.03 && !reduce) {
             for (let k = 0; k < 3; k++) ps.push({ x: p.x - Math.cos(p.ang) * 6, y: p.y - Math.sin(p.ang) * 6, vx: -Math.cos(p.ang + (Math.random() - 0.5) * 0.6) * 90, vy: -Math.sin(p.ang + (Math.random() - 0.5) * 0.6) * 90, life: 0.25, max: 0.25, size: 0.6, color: "", kind: "spark" });
           }
           const d = world.drivers[c.driverId];
@@ -267,6 +272,11 @@ export default function RaceCanvas({
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       ctx.setTransform(S * cam.z, 0, 0, S * cam.z, canvas.width / 2 - cx * S * cam.z, canvas.height / 2 - cy * S * cam.z);
       ctx.drawImage(scene, 0, 0, g.W, g.H);
+      if (sceneWet && wetness > 0.02) {
+        ctx.globalAlpha = Math.min(1, wetness * 1.4);
+        ctx.drawImage(sceneWet, 0, 0, g.W, g.H);
+        ctx.globalAlpha = 1;
+      }
       if (zone) {
         // trecho com amarela / slow zone: faixa pulsando sobre a pista
         const pulse = 0.42 + 0.16 * Math.sin(now / 180);
@@ -312,7 +322,7 @@ export default function RaceCanvas({
           ctx.restore();
         }
         if (spr2) drawSpriteCar(ctx, spr2.img, spr2.type, c.x, c.y, c.ang, { player: c.player, scale: c.player ? 1.12 : 1, ring: "rgba(255,255,255,.9)" });
-        else drawCar(ctx, c.x, c.y, c.ang, c.colors, { player: c.player, brake: c.dnf ? c.brake * 0.9 : c.brake || ((wet && Math.floor(now / 250) % 2 === 0) || night ? 0.35 : 0), scale: c.player ? 1.15 : 1 });
+        else drawCar(ctx, c.x, c.y, c.ang, c.colors, { player: c.player, brake: c.dnf ? c.brake * 0.9 : c.brake || ((wetLook && Math.floor(now / 250) % 2 === 0) || night ? 0.35 : 0), scale: c.player ? 1.15 : 1 });
         if (c.dnf && c.brake) {
           ctx.fillStyle = "rgba(255,170,40,.9)";
           ctx.beginPath();
@@ -380,7 +390,7 @@ export default function RaceCanvas({
             gctx.globalAlpha = 1;
           }
           // luz de chuva traseira: acesa à noite, piscando na chuva
-          const rainLight = !c.dnf && ((wet && Math.floor(now / 250) % 2 === 0) || ((night || dark > 0.3) && !wet));
+          const rainLight = !c.dnf && ((wetLook && Math.floor(now / 250) % 2 === 0) || ((night || dark > 0.3) && !wetLook));
           if (rainLight && red) {
             gctx.globalAlpha = 0.6;
             gctx.drawImage(red, bx - 4, by - 4, 8, 8);
@@ -418,13 +428,15 @@ export default function RaceCanvas({
         ctx.restore();
       }
       // chuva caindo
-      if (wet && !reduce) {
+      if (rainNow > 0 && !reduce) {
         ctx.setTransform(1, 0, 0, 1, 0, 0);
-        ctx.strokeStyle = "rgba(190,210,235,.35)";
+        ctx.strokeStyle = `rgba(190,210,235,${(0.18 + rainNow * 0.3).toFixed(2)})`;
         ctx.lineWidth = 1;
         ctx.beginPath();
         const sx = canvas.width / g.W;
-        for (const r of rainDrops) {
+        const n = Math.round(rainDrops.length * Math.min(1, 0.25 + rainNow));
+        for (let i = 0; i < n; i++) {
+          const r = rainDrops[i];
           r.y += dt * 520;
           r.x += dt * 120;
           if (r.y > g.H) {

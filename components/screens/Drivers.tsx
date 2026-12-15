@@ -1,5 +1,6 @@
 "use client";
 import { seatsFor } from "@/game/data";
+import { relationOf } from "@/game/sim";
 import { useState } from "react";
 import { money, releaseDriver } from "@/game/market";
 import { playerTeam } from "@/game/season";
@@ -29,6 +30,24 @@ export default function Drivers() {
       </div>
       {drivers.length === 0 && (
         <div className="panel"><p>Nenhum piloto contratado. A primeira etapa exige {seatsFor(team.tier) === 3 ? "três (um carro, três pilotos)" : "dois"}.</p><button className="btn primary" onClick={() => go("mercado")}>Abrir o mercado</button></div>
+      )}
+      {drivers.length >= 2 && (
+        <div className="panel" style={{ marginBottom: 16 }}>
+          <b>Relação entre os pilotos</b>
+          <div className="row wrap" style={{ gap: 18, marginTop: 6 }}>
+            {drivers.flatMap((a, i) =>
+              drivers.slice(i + 1).map((b) => {
+                const r = relationOf(world, a.id, b.id);
+                return (
+                  <span key={a.id + b.id}>
+                    {a.last} × {b.last}: <b className={r < 35 ? "bad" : r > 70 ? "good" : ""}>{r < 35 ? "ruim" : r < 55 ? "tensa" : r < 75 ? "boa" : "ótima"} ({r})</b>
+                  </span>
+                );
+              }),
+            )}
+          </div>
+          <p className="dim" style={{ fontSize: 13, marginTop: 6 }}>Ordens de equipe e toques entre os dois pioram a relação. Relação ruim aumenta a chance de recusa e de batida entre companheiros. Melhora aos poucos a cada corrida.</p>
+        </div>
       )}
       <div className="stack" style={{ gap: 16 }}>
         {drivers.map((d) => {

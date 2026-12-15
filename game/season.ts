@@ -363,6 +363,8 @@ export function applyRace(w: World, st: RaceState) {
   ev.wet = st.wet;
   if (ev.pole && w.drivers[ev.pole]) w.drivers[ev.pole].stats.poles += 1;
 
+  // a relação entre os companheiros melhora aos poucos a cada corrida
+  if (w.player.relations) for (const k of Object.keys(w.player.relations)) w.player.relations[k] = Math.min(75, w.player.relations[k] + 2);
   let finishedBoth = 0;
   // no endurance só a classe do jogador conta aqui; as outras classes são simuladas no fim da temporada
   const counted = rows.filter((r) => r.cls == null || r.cls === team.tier);

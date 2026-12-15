@@ -4,7 +4,7 @@ import { cat, isEndurance, weekLabel } from "@/game/data";
 import { lapsFor } from "@/game/generate";
 import { money } from "@/game/market";
 import { applyRace, playerTeam } from "@/game/season";
-import { classPos, COMPOUND, FLAG_LABEL, flagNow, forecast, fmtLap, isNeutral, nextDriver, qualify, raceClock, simulateWhole, startRace, stepLap, tyreLife, type CarState, type Compound, type Flag, type RaceState } from "@/game/sim";
+import { bestCompound, classPos, COMPOUND, FLAG_LABEL, flagNow, forecast, fmtLap, gripFactor, isNeutral, isSlick, nextDriver, qualify, raceClock, relationOf, simulateWhole, startRace, stepLap, teamOrder, teamOrderBlock, trackState, tyreLife, type CarState, type Compound, type Flag, type RaceState, type TeamOrder } from "@/game/sim";
 import type { Strategy } from "@/game/types";
 import { useGame } from "./ctx";
 import RaceCanvas, { type RaceView } from "./RaceCanvas";
@@ -20,6 +20,53 @@ function lapMsFor(st: RaceState | null, speed: Speed) {
   if (st.endurance) return (((st.minutes1x || 60) * 60000) / st.laps) * (1.5 / SPEED_MULT[speed]);
   return (st.baseLap * 1000) / SPEED_MULT[speed];
 }
+const TYRE_NAME: Record<Compound, string> = { macio: "Macio", médio: "Médio", duro: "Duro", inter: "Inter", chuva: "Chuva" };
+function PitButtons({ w, disabled, onPick }: { w: number; disabled: boolean; onPick: (c: Compound) => void }) {
+  const best = bestCompound(w);
+  return (
+    <div className="pitbtns" role="group" aria-label="Chamar para o box">
+      <span className="dim">Box:</span>
+      {(["macio", "médio", "duro", "inter", "chuva"] as Compound[]).map((cp) => {
+        const ideal = isSlick(best) ? isSlick(cp) : cp === best;
+        return (
+          <button key={cp} className={"btn small" + (ideal ? "" : " off")} disabled={disabled} onClick={() => onPick(cp)} title={`Chamar para o box e colocar ${TYRE_NAME[cp].toLowerCase()}${ideal ? "" : " (não é o ideal para a pista agora)"}`}>
+            <i className="tdot" style={{ background: COMPOUND[cp].color }} />
+            {TYRE_NAME[cp]}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function rainLabel(r: number) {
+  return r <= 0 ? "sem chuva" : r < 0.35 ? "garoa" : r < 0.65 ? "chuva moderada" : "chuva forte";
+}
+
+function WeatherCard({ st }: { st: RaceState }) {
+  const w = st.wetness ?? 0;
+  const r = st.rain ?? 0;
+  const best = bestCompound(w);
+  const mine = st.cars.filter((c) => c.player && !c.dnf);
+  const wrong = mine.filter((c) => (isSlick(best) ? !isSlick(c.tyre) : c.tyre !== best));
+  return (
+    <div className="wxcard">
+      <div className="wxsky" data-rain={r > 0.6 ? "forte" : r > 0 ? "fraca" : "seco"} aria-hidden="true" />
+      <div>
+        <b>Pista {trackState(w)}</b> <span className="dim">· {rainLabel(r)} · umidade {Math.round(w * 100)}%</span>
+        <div className="dim" style={{ fontSize: 13 }}>
+          Pneu ideal agora: <b style={{ color: COMPOUND[best === "médio" ? "médio" : best].color }}>{isSlick(best) ? "slick" : best === "inter" ? "intermediário" : "chuva"}</b>
+          {wrong.length > 0 && (
+            <span className="bad">
+              {" "}· {wrong.length === mine.length && mine.length > 1 ? "seus carros estão" : `${wrong.length === 1 ? "um carro está" : "carros estão"}`} com pneu errado (~{((gripFactor(wrong[0].tyre, w) - gripFactor(best, w)) * st.baseLap).toFixed(1)} s por volta)
+            </span>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** Sob SC/VSC/FCY o pelotão anda devagar: a volta dura mais na tela. */
 function flagMult(st: RaceState | null) {
   const f = st ? flagNow(st) : "green";
@@ -111,6 +158,7 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
   });
   const [st, setSt] = useState<RaceState | null>(null);
   const [speed, setSpeed] = useState<Speed>("1");
+  const [orderMsg, setOrderMsg] = useState<string | null>(null);
   const [paused, setPaused] = useState(false);
   const [lightsOn, setLightsOn] = useState(0);
   const [lightsOut, setLightsOut] = useState(false);
@@ -192,6 +240,24 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
         for (let i = 0; i < n && !cur.finished; i++) stepLap(worldRef.current, cur);
         view.current.lapStart = performance.now();
         view.current.st = cur;
+        setSt({ ...cur });
+      },
+      // muda a chuva (0..1) e a umidade da pista
+      rain: (r: number, wet?: number) => {
+        const cur = stRef.current;
+        if (!cur) return;
+        cur.rain = r;
+        if (wet != null) cur.wetness = wet;
+        setSt({ ...cur });
+      },
+      // punição de teste no primeiro carro do jogador
+      pen: () => {
+        const cur = stRef.current;
+        if (!cur) return;
+        const c = cur.cars.find((x) => x.player && !x.dnf)!;
+        c.penSec = (c.penSec ?? 0) + 5;
+        c.tl = 3;
+        cur.log.push({ lap: cur.lap, text: "[teste] Comissários: 5 s de punição (limites de pista).", tone: "bad", kind: "pen" });
         setSt({ ...cur });
       },
       // força um acidente de um carro da IA com a bandeira pedida (sc, vsc, red, fcy, slow, dyellow)
@@ -305,7 +371,11 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
           <h2><Nat code={track.nat} /> {endu ? `${ccat.hours} Horas de ${track.country}` : `GP de ${track.country}`}</h2>
         </div>
         <div className="muted" style={{ fontSize: 14 }}>{track.name} · {endu ? `${track.km ?? ""} km · ${laps} voltas · 3 pilotos por carro` : `${track.kind} · ${laps} voltas`}</div>
-        <div className="chip" style={{ borderColor: fc.wet ? "var(--blue)" : "var(--line)" }}>{fc.wet ? "Chuva" : "Seco"} · previsão {fc.chance}%</div>
+        {st && stage === "race" ? (
+          <div className="chip" style={{ borderColor: (st.wetness ?? 0) > 0.18 ? "var(--blue)" : "var(--line)" }}>{(st.rain ?? 0) > 0 ? rainLabel(st.rain!) : "Sem chuva"} · pista {trackState(st.wetness ?? 0)}</div>
+        ) : (
+          <div className="chip" style={{ borderColor: fc.wet ? "var(--blue)" : "var(--line)" }}>{fc.wet ? "Chuva" : "Seco"} · previsão {fc.chance}%</div>
+        )}
         <span style={{ flex: 1 }} />
         {stage !== "race" && stage !== "done" && <button className="btn" onClick={simulateAll}>Simular sem assistir</button>}
         {stage === "done" && <button className="btn primary" onClick={onClose}>Voltar ao paddock</button>}
@@ -449,7 +519,7 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
         <div className="race-body">
           <div className="stack" style={{ gap: 16 }}>
             <section className="trackbox live">
-              <RaceCanvas track={trackMemo} wet={st.wet} world={world} view={view} label="Pista ao vivo" />
+              <RaceCanvas track={trackMemo} wet={false} world={world} view={view} label="Pista ao vivo" />
               {clock ? (
                 <div className="lapcount clock" title={`Hora local ${hhmm(clock.h)}`}>
                   Hora {Math.min(Math.floor(clock.now) + 1, clock.total)}<small> de {clock.total}</small>
@@ -479,6 +549,45 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
                     )}
                   </div>
                 </div>
+                {!st.finished && <WeatherCard st={st} />}
+                {!st.finished && !st.endurance && st.cars.filter((c) => c.player && !c.dnf).length === 2 && (() => {
+                  const [a, b] = st.cars.filter((c) => c.player && !c.dnf).sort((x, y) => x.pos - y.pos);
+                  const da = world.drivers[a.driverId],
+                    db = world.drivers[b.driverId];
+                  const rel = relationOf(world, da.id, db.id);
+                  const holding = b.holdBehind === a.driverId;
+                  const give = (k: TeamOrder) => {
+                    const msg = act((w) => teamOrder(w, stRef.current!, k));
+                    view.current.st = stRef.current;
+                    setSt({ ...stRef.current! });
+                    setOrderMsg(msg);
+                  };
+                  const blk = (k: TeamOrder) => teamOrderBlock(world, st, k);
+                  return (
+                    <div className="order-card orders-team">
+                      <div className="row between wrap" style={{ gap: 8 }}>
+                        <div>
+                          <b>Ordens de equipe</b>
+                          <div className="dim" style={{ fontSize: 13 }}>
+                            {da.last} (P{a.pos}, {da.contract?.status === "num1" ? "1º piloto" : da.contract?.status === "num2" ? "2º piloto" : "status igual"}) à frente de {db.last} (P{b.pos}) · relação entre eles:{" "}
+                            <b className={rel < 35 ? "bad" : rel > 70 ? "good" : ""}>{rel < 35 ? "ruim" : rel < 55 ? "tensa" : rel < 75 ? "boa" : "ótima"} ({rel})</b>
+                          </div>
+                        </div>
+                        <div className="row wrap" style={{ gap: 4 }}>
+                          <button className="btn small" disabled={!racing || !!blk("swap") || !!a.swapWith} title={blk("swap") || `Pedir para ${da.last} abrir passagem para ${db.last}. Mexe na moral e na relação; ${da.last} pode se recusar.`} onClick={() => give("swap")}>
+                            {a.swapWith ? "Troca em andamento" : `${da.last} deixa ${db.last} passar`}
+                          </button>
+                          {holding ? (
+                            <button className="btn small primary" disabled={!racing} onClick={() => give("race")} title="Liberar os dois para disputar posição">Liberar disputa</button>
+                          ) : (
+                            <button className="btn small" disabled={!racing || !!blk("hold")} title={blk("hold") || `${db.last} não ataca ${da.last}. Evita toque entre os dois.`} onClick={() => give("hold")}>Manter posições</button>
+                          )}
+                        </div>
+                      </div>
+                      {(blk("swap") || orderMsg) && <div className="dim" style={{ fontSize: 13, marginTop: 6 }}>{orderMsg || blk("swap")}</div>}
+                    </div>
+                  );
+                })()}
                 {!st.finished && (() => {
                   const f = flagNow(st);
                   if (!st.endurance && (f === "sc" || f === "vsc" || f === "red")) {
@@ -527,11 +636,7 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
                               {c.pitRequest ? (
                                 <button className="btn small" onClick={() => order(c.driverId, { pitRequest: null })}>Cancelar box ({c.pitRequest})</button>
                               ) : (
-                                (st.wet ? (["chuva"] as Compound[]) : (["macio", "médio", "duro"] as Compound[])).map((cp) => (
-                                  <button key={cp} className="btn small" disabled={!racing} onClick={() => order(c.driverId, { pitRequest: cp })} title={`Chamar para o box, completar o tanque e colocar ${cp}`}>
-                                    Box: {cp}
-                                  </button>
-                                ))
+                                <PitButtons w={st.wetness ?? 0} disabled={!racing} onPick={(cp) => order(c.driverId, { pitRequest: cp })} />
                               )}
                             </div>
                           </div>
@@ -565,11 +670,7 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
                               {c.pitRequest ? (
                                 <button className="btn small" onClick={() => order(c.driverId, { pitRequest: null })}>Cancelar box ({c.pitRequest})</button>
                               ) : (
-                                (st.wet ? (["chuva"] as Compound[]) : (["macio", "médio", "duro"] as Compound[])).map((cp) => (
-                                  <button key={cp} className="btn small" disabled={!racing} onClick={() => order(c.driverId, { pitRequest: cp })} title={`Chamar para o box e colocar ${cp}`}>
-                                    Box: {cp}
-                                  </button>
-                                ))
+                                <PitButtons w={st.wetness ?? 0} disabled={!racing} onPick={(cp) => order(c.driverId, { pitRequest: cp })} />
                               )}
                             </div>
                           </div>
@@ -607,7 +708,7 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
               <h3>Rádio e direção de prova</h3>
               <div className="log" aria-live="polite">
                 {st.log.slice().reverse().slice(0, 60).map((l, i) => (
-                  <div key={i} className={l.tone === "good" ? "good" : l.tone === "bad" ? "bad" : l.tone === "fast" ? "fast" : l.tone === "flag" ? "flaglog" : ""}>
+                  <div key={i} className={l.tone === "good" ? "good" : l.tone === "bad" ? "bad" : l.tone === "fast" ? "fast" : l.tone === "flag" ? "flaglog" : l.tone === "pen" ? "penlog" : ""}>
                     <span className="lap">V{l.lap}</span>{l.text}
                   </div>
                 ))}
@@ -632,6 +733,10 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
                   <span style={{ overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis" }}>
                     {st.endurance && <span className={"cls" + (c.cls === st.tier ? " mine" : "")}>{cat(c.cls!).short}</span>}
                     {st.endurance ? `${carNo(c)} ${name(c.drv!)}` : name(c.driverId)} {c.pitLaps.includes(st.lap) && <span className="pitflag">PIT</span>}
+                    {(c.penSec || c.penTotal) ? <span className="penflag" title="Punição de tempo">+{(c.penSec ?? 0) + (c.penTotal ?? 0)} s</span> : null}
+                    {c.penDT ? <span className="penflag" title="Drive-through a cumprir">DT</span> : null}
+                    {c.penSG ? <span className="penflag" title="Stop &amp; go a cumprir">S&amp;G</span> : null}
+                    {c.tl && ((c.tl - 1) % 6) + 1 === 3 ? <span className="bwflag" title="Bandeira preta e branca: próximo limite de pista vira punição" /> : null}
                     {!c.dnf && st.lap > 0 && moved !== 0 && <span className={"mv " + (moved > 0 ? "up" : "down")}>{moved > 0 ? "▲" : "▼"}{Math.abs(moved)}</span>}
                   </span>
                   <span className="num" style={{ textAlign: "right", color: "var(--muted)" }}>

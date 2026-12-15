@@ -150,7 +150,7 @@ export default function Season() {
                       {(r.crew ? r.crew.includes(ev.fastest || "") : ev.fastest === r.driverId) && <span className="fast"> · volta mais rápida</span>}
                     </td>
                     <td className="num">{r.grid}</td>
-                    <td className="r num">{r.gap}</td>
+                    <td className="r num">{r.gap}{r.pen ? <span className="penflag" title="Punição somada ao tempo">+{r.pen} s</span> : null}</td>
                     <td className="r num">{r.points || ""}</td>
                   </tr>
                 );

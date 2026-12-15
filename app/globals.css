@@ -521,3 +521,18 @@ body::before {
 .flaghint { margin: 0 0 10px; padding: 8px 12px; border-left: 3px solid #ffd23f; background: rgba(255,210,63,.08); font-size: 14px; }
 @media (prefers-reduced-motion: reduce) { .flagbar.yellow { animation: none; } }
 .flaglog { color: #ffd23f; font-weight: 600; }
+
+/* ——— clima, pneus, punições e ordens ——— */
+.pitbtns { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.pitbtns .dim { font-size: 12px; margin-right: 2px; }
+.pitbtns .btn.off { opacity: .55; }
+.pitbtns .btn.off:hover { opacity: 1; }
+.tdot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; vertical-align: 0; box-shadow: 0 0 0 1px rgba(0,0,0,.4); }
+.wxcard { display: flex; align-items: center; gap: 12px; margin: 0 0 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: rgba(255,255,255,.02); }
+.wxsky { flex: none; width: 34px; height: 34px; border-radius: 50%; background: radial-gradient(circle at 35% 35%, #ffe08a 0 34%, #f2a93b 35% 60%, transparent 61%); }
+.wxsky[data-rain="fraca"] { background: radial-gradient(circle at 40% 40%, #c9d3df 0 40%, #8796a8 41% 62%, transparent 63%), repeating-linear-gradient(115deg, transparent 0 6px, rgba(120,170,230,.7) 6px 7px); }
+.wxsky[data-rain="forte"] { background: radial-gradient(circle at 40% 40%, #7c8a9c 0 40%, #4d5a6a 41% 62%, transparent 63%), repeating-linear-gradient(115deg, transparent 0 3px, rgba(120,170,230,.9) 3px 4px); }
+.penflag { margin-left: 5px; font-family: var(--num); font-size: 10.5px; font-weight: 700; padding: 0 5px; border-radius: 3px; background: #f0b429; color: #14181f; vertical-align: 1px; }
+.bwflag { display: inline-block; width: 12px; height: 9px; margin-left: 5px; vertical-align: 0; background: linear-gradient(135deg, #111 0 50%, #fff 50% 100%); border: 1px solid #888; }
+.penlog { color: #f0b429; }
+.orders-team { border-left: 3px solid var(--team); }

@@ -127,6 +127,7 @@ export interface RaceResultRow {
   dnf?: string;
   gap?: string;
   best?: number;
+  pen?: number; // segundos de punição somados
 }
 
 export interface Supplier {
@@ -247,6 +248,7 @@ export interface RuleProposal {
   degMult?: number;
   devCostMult?: number;
   pitMult?: number;
+  noTeamOrders?: boolean;
 }
 
 export interface FinanceLine {
@@ -257,6 +259,7 @@ export interface FinanceLine {
 }
 
 export interface Player {
+  relations?: Record<string, number>; // relação entre pilotos da equipe (0–100), chave "idA|idB"
   teamId: string;
   manager: string;
   pathId: string;

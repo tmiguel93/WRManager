@@ -165,6 +165,7 @@ export const RULE_POOL: RuleProposal[] = [
   { id: "teto-gastos", name: "Teto de gastos no desenvolvimento", desc: "Projetos do carro custam 25% menos para todos.", devCostMult: 0.75 },
   { id: "aero-livre", name: "Aerodinâmica liberada", desc: "Chassi e aerodinâmica pesam muito mais.", weights: { chassis: 0.08, engine: -0.04, electronics: -0.02, gearbox: -0.02 } },
   { id: "pit-lento", name: "Limite de velocidade no pit menor", desc: "Cada parada custa 4 s a mais.", pitMult: 1.18 },
+  { id: "sem-ordens", name: "Ordens de equipe proibidas", desc: "Como na F1 de 2003 a 2010: nada de mandar um piloto abrir passagem para o outro.", noTeamOrders: true },
   { id: "eletronica", name: "Pacote eletrônico aberto", desc: "Tecnologia embarcada e câmbio ganham peso.", weights: { electronics: 0.06, gearbox: 0.03, chassis: -0.05, clutch: -0.02, fuel: -0.02 } },
 ];
 
