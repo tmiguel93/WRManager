@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { buildTrack, pointAt } from "@/game/track";
 import { drawCar, drawParticles, loadSprites, stepParticles, tinted, type Particle } from "@/game/render";
 import type { RaceState } from "@/game/sim";
@@ -61,6 +61,8 @@ export default function RaceCanvas({
   label: string;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
+  const api = useRef<{ zoom: (f: number) => void; reset: () => void } | null>(null);
+  const [zoomed, setZoomed] = useState(false);
   const worldRef = useRef(world);
   worldRef.current = world;
   useEffect(() => {
@@ -90,6 +92,93 @@ export default function RaceCanvas({
     let seenLog = 0;
     let celebrated = false;
     let lastPhase = 0;
+    // ——— zoom do usuário (roda do mouse, arrastar, botões) ———
+    const ZMAX = 6 * (g.W / 1000);
+    const user = { z: 1, x: g.W / 2, y: g.H / 2 };
+    let camS = { cx: g.W / 2, cy: g.H / 2, z: 1, S: 1 };
+    const clampUser = () => {
+      const hw = g.W / 2 / user.z,
+        hh = g.H / 2 / user.z;
+      user.x = Math.max(hw, Math.min(g.W - hw, user.x));
+      user.y = Math.max(hh, Math.min(g.H - hh, user.y));
+    };
+    const zoomAt = (factor: number, mx?: number, my?: number) => {
+      const nz = Math.max(1, Math.min(ZMAX, user.z * factor));
+      if (mx != null && my != null) {
+        // mantém o ponto sob o cursor no lugar
+        const wx = camS.cx + (mx - canvas.width / 2) / (camS.S * camS.z);
+        const wy = camS.cy + (my - canvas.height / 2) / (camS.S * camS.z);
+        user.x = wx - (mx - canvas.width / 2) / (camS.S * nz);
+        user.y = wy - (my - canvas.height / 2) / (camS.S * nz);
+      } else if (user.z <= 1.01) {
+        user.x = camS.cx;
+        user.y = camS.cy;
+      }
+      user.z = nz;
+      clampUser();
+      setZoomed(nz > 1.05);
+    };
+    api.current = {
+      zoom: (f) => zoomAt(f),
+      reset: () => {
+        user.z = 1;
+        user.x = g.W / 2;
+        user.y = g.H / 2;
+        setZoomed(false);
+      },
+    };
+    const devXY = (e: { clientX: number; clientY: number }) => {
+      const r = canvas.getBoundingClientRect();
+      return { x: ((e.clientX - r.left) / r.width) * canvas.width, y: ((e.clientY - r.top) / r.height) * canvas.height };
+    };
+    const onWheel = (e: WheelEvent) => {
+      if (demo) return;
+      e.preventDefault();
+      const p = devXY(e);
+      zoomAt(e.deltaY < 0 ? 1.18 : 1 / 1.18, p.x, p.y);
+    };
+    let drag: { x: number; y: number } | null = null;
+    const onDown = (e: PointerEvent) => {
+      if (demo || user.z <= 1.01) return;
+      drag = devXY(e);
+      canvas.setPointerCapture(e.pointerId);
+    };
+    const onMove = (e: PointerEvent) => {
+      if (!drag) return;
+      const p = devXY(e);
+      user.x -= (p.x - drag.x) / (camS.S * user.z);
+      user.y -= (p.y - drag.y) / (camS.S * user.z);
+      clampUser();
+      drag = p;
+    };
+    const onUp = () => (drag = null);
+    const onDbl = () => api.current?.reset();
+    canvas.addEventListener("wheel", onWheel, { passive: false });
+    canvas.addEventListener("pointerdown", onDown);
+    canvas.addEventListener("pointermove", onMove);
+    canvas.addEventListener("pointerup", onUp);
+    canvas.addEventListener("dblclick", onDbl);
+
+    // ——— feedback dos acontecimentos: placas no mapa (com zoom) e feed no canto ———
+    type Mark = { x: number; y: number; id: string; text: string; color: string; icon: string; born: number; mine: boolean };
+    const marks: Mark[] = [];
+    const feed: { a: string; b?: string; icon: string; color: string; text?: string; born: number; mineA: boolean; mineB: boolean }[] = [];
+    let seenFx = 0;
+    let fxRace: unknown = null;
+    const code = (id?: string) => {
+      const d = id ? worldRef.current?.drivers[id] : null;
+      return d ? d.last.normalize("NFD").replace(/[^A-Za-z]/g, "").slice(0, 3).toUpperCase() : "";
+    };
+    const FX: Record<string, { icon: string; color: string }> = {
+      pass: { icon: "⇄", color: "#3fd17a" },
+      contact: { icon: "✕", color: "#ff9a3c" },
+      crash: { icon: "✖", color: "#ff4d4f" },
+      fail: { icon: "⚙", color: "#ff9a3c" },
+      pit: { icon: "P", color: "#47a3ff" },
+      pen: { icon: "⚑", color: "#f0b429" },
+      fast: { icon: "⏱", color: "#b57bff" },
+      injury: { icon: "✚", color: "#ff4d4f" },
+    };
     const rainDrops: { x: number; y: number; l: number }[] = [];
     for (let i = 0; i < 160; i++) rainDrops.push({ x: Math.random() * g.W, y: Math.random() * g.H, l: 6 + Math.random() * 8 });
 
@@ -215,6 +304,40 @@ export default function RaceCanvas({
           const atw = world.drivers[c.drv || c.driverId] || d;
           cars.push({ id: c.driverId, x: p.x, y: p.y, ang: p.ang, colors: t.colors, player: c.player, brake, dnf: false, label: c.player ? atw.last.slice(0, 3).toUpperCase() : undefined, teamId: t.id, tier: t.tier });
         });
+        // novos acontecimentos para placas e feed
+        if (fxRace !== st.eventIndex + ":" + st.trackId || (st.fx?.length ?? 0) < seenFx) {
+          fxRace = st.eventIndex + ":" + st.trackId;
+          seenFx = st.fx?.length ?? 0; // não repete o passado ao abrir
+        }
+        for (; st.fx && seenFx < st.fx.length; seenFx++) {
+          const e = st.fx[seenFx];
+          const s = vis.get(e.a);
+          const k = FX[e.kind];
+          if (!k) continue;
+          const ca = st.cars.find((c) => c.driverId === e.a);
+          const cb = e.b ? st.cars.find((c) => c.driverId === e.b) : undefined;
+          const label =
+            e.kind === "pass" ? `${code(e.a)} ▸ ${code(e.b)}` :
+            e.kind === "contact" ? `${code(e.a)} × ${code(e.b)}` :
+            e.kind === "crash" ? `${code(e.a)} bateu` :
+            e.kind === "fail" ? `${code(e.a)} ${(e.text || "quebra").toLowerCase()}` :
+            e.kind === "pit" ? `${code(e.a)} pit ${e.text}` :
+            e.kind === "pen" ? `${code(e.a)} ${e.text}` :
+            e.kind === "fast" ? `${code(e.a)} ${e.text}` :
+            `${code(e.a)} atendimento médico`;
+          if (s) marks.push({ x: s.x, y: s.y, id: e.a, text: label, color: k.color, icon: k.icon, born: now, mine: !!ca?.player || !!cb?.player });
+          feed.push({ a: code(e.a), b: e.b ? code(e.b) : undefined, icon: k.icon, color: k.color, text: e.kind === "pass" || e.kind === "contact" ? undefined : e.kind === "pit" ? `pit ${e.text}` : e.kind === "pen" ? e.text : e.kind === "fast" ? e.text : e.kind === "crash" ? "batida" : e.kind === "injury" ? "médico" : (e.text || "quebra").toLowerCase(), born: now, mineA: !!ca?.player, mineB: !!cb?.player });
+        }
+        if (marks.length > 40) marks.splice(0, marks.length - 40);
+        if (feed.length > 12) feed.splice(0, feed.length - 12);
+        // placas acompanham o carro enquanto vivem
+        for (const m of marks) {
+          const s = vis.get(m.id);
+          if (s && now - m.born < 1200) {
+            m.x = s.x;
+            m.y = s.y;
+          }
+        }
         // bandeiras: trecho amarelo e safety car à frente do líder
         const fl = flagNow(st);
         const rc = st.rc;
@@ -258,7 +381,7 @@ export default function RaceCanvas({
       // ——— câmera ———
       const followId = v?.follow;
       const fc = followId ? cars.find((c) => c.id === followId) : null;
-      const target = fc ? { x: fc.x, y: fc.y, z: 3.4 * (g.W / 1000) } : { x: g.W / 2, y: g.H / 2, z: 1 };
+      const target = fc ? { x: fc.x, y: fc.y, z: Math.max(3.4 * (g.W / 1000), user.z) } : { x: user.x, y: user.y, z: user.z };
       const k = reduce ? 1 : Math.min(1, dt * 3);
       cam = { x: cam.x + (target.x - cam.x) * k, y: cam.y + (target.y - cam.y) * k, z: cam.z + (target.z - cam.z) * k };
       const S = canvas.width / g.W;
@@ -267,6 +390,7 @@ export default function RaceCanvas({
         halfH = g.H / 2 / cam.z;
       const cx = Math.max(halfW, Math.min(g.W - halfW, cam.x));
       const cy = Math.max(halfH, Math.min(g.H - halfH, cam.y));
+      camS = { cx, cy, z: cam.z, S };
 
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -448,13 +572,116 @@ export default function RaceCanvas({
         }
         ctx.stroke();
       }
+      // ——— placas no mapa (só com zoom) e feed no canto, em coordenadas de tela ———
+      if (!demo) {
+        const dpr = canvas.width / Math.max(1, canvas.getBoundingClientRect().width);
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        const toScreen = (x: number, y: number) => ({ x: (x - cx) * S * cam.z + canvas.width / 2, y: (y - cy) * S * cam.z + canvas.height / 2 });
+        const pill = (x: number, y: number, icon: string, text: string, color: string, alpha: number, strong: boolean) => {
+          ctx.font = `700 ${Math.round(12 * dpr)}px 'Barlow Semi Condensed', sans-serif`;
+          const tw = ctx.measureText(text).width;
+          const iw = 16 * dpr;
+          const h = 20 * dpr,
+            w = tw + iw + 14 * dpr;
+          ctx.globalAlpha = alpha;
+          ctx.fillStyle = "rgba(12,15,20,.86)";
+          ctx.beginPath();
+          ctx.roundRect(x - w / 2, y - h / 2, w, h, 4 * dpr);
+          ctx.fill();
+          ctx.fillStyle = color;
+          ctx.fillRect(x - w / 2, y - h / 2, 3 * dpr, h);
+          if (strong) {
+            ctx.strokeStyle = "rgba(255,255,255,.85)";
+            ctx.lineWidth = 1 * dpr;
+            ctx.stroke();
+          }
+          ctx.textAlign = "left";
+          ctx.textBaseline = "middle";
+          ctx.fillStyle = color;
+          ctx.fillText(icon, x - w / 2 + 7 * dpr, y + 0.5 * dpr);
+          ctx.fillStyle = "#fff";
+          ctx.fillText(text, x - w / 2 + 7 * dpr + iw, y + 0.5 * dpr);
+          ctx.globalAlpha = 1;
+        };
+        const zoomOn = cam.z > 1.35;
+        if (zoomOn) {
+          for (const m of marks) {
+            const age = (now - m.born) / 1000;
+            if (age > 3.4) continue;
+            const p = toScreen(m.x, m.y);
+            const rise = Math.min(1, age / 0.35) * 26 * dpr + age * 6 * dpr;
+            const a = age < 0.2 ? age / 0.2 : age > 2.6 ? Math.max(0, (3.4 - age) / 0.8) : 1;
+            // pino no ponto do acontecimento
+            ctx.globalAlpha = a;
+            ctx.strokeStyle = m.color;
+            ctx.lineWidth = 1.5 * dpr;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, (6 + age * 4) * dpr, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.globalAlpha = 1;
+            pill(p.x, p.y - rise, m.icon, m.text, m.color, a, m.mine);
+          }
+        }
+        // feed no canto superior direito (estilo kill feed)
+        let row = 0;
+        const top = 54 * dpr,
+          right = canvas.width - 10 * dpr;
+        for (const f of feed.slice().reverse()) {
+          const age = (now - f.born) / 1000;
+          if (age > 7 || row >= 5) continue;
+          const a = age > 6 ? 7 - age : 1;
+          ctx.font = `700 ${Math.round(12 * dpr)}px 'Barlow Semi Condensed', sans-serif`;
+          const parts = [f.a, f.icon, f.b || "", f.text || ""].filter(Boolean);
+          const text = parts.join("  ");
+          const w = ctx.measureText(text).width + 16 * dpr;
+          const h = 20 * dpr;
+          const y = top + row * (h + 4 * dpr);
+          ctx.globalAlpha = a;
+          ctx.fillStyle = "rgba(12,15,20,.78)";
+          ctx.beginPath();
+          ctx.roundRect(right - w, y, w, h, 3 * dpr);
+          ctx.fill();
+          if (f.mineA || f.mineB) {
+            ctx.strokeStyle = "rgba(255,255,255,.8)";
+            ctx.lineWidth = 1 * dpr;
+            ctx.stroke();
+          }
+          ctx.textAlign = "left";
+          ctx.textBaseline = "middle";
+          let x = right - w + 8 * dpr;
+          for (const [i, part] of parts.entries()) {
+            ctx.fillStyle = part === f.icon ? f.color : i === 0 && f.mineA ? "#ffd23f" : part === f.b && f.mineB ? "#ffd23f" : "#e8edf2";
+            ctx.fillText(part, x, y + h / 2 + 0.5 * dpr);
+            x += ctx.measureText(part + "  ").width;
+          }
+          ctx.globalAlpha = 1;
+          row++;
+        }
+      }
       raf = requestAnimationFrame(frame);
     };
     raf = requestAnimationFrame(frame);
     return () => {
       cancelAnimationFrame(raf);
       ro.disconnect();
+      canvas.removeEventListener("wheel", onWheel);
+      canvas.removeEventListener("pointerdown", onDown);
+      canvas.removeEventListener("pointermove", onMove);
+      canvas.removeEventListener("pointerup", onUp);
+      canvas.removeEventListener("dblclick", onDbl);
+      api.current = null;
     };
   }, [track, wet, view, demo]);
-  return <canvas ref={ref} className="racecanvas" role="img" aria-label={label} />;
+  return (
+    <>
+      <canvas ref={ref} className={"racecanvas" + (zoomed ? " zoomed" : "")} role="img" aria-label={label} />
+      {!demo && (
+        <div className="zoomctl" role="group" aria-label="Zoom do mapa">
+          <button type="button" className="btn small" aria-label="Aproximar" title="Aproximar (ou role o mouse sobre o mapa)" onClick={() => api.current?.zoom(1.5)}>+</button>
+          <button type="button" className="btn small" aria-label="Afastar" title="Afastar" onClick={() => api.current?.zoom(1 / 1.5)}>−</button>
+          {zoomed && <button type="button" className="btn small" title="Ver a pista inteira (ou duplo clique)" onClick={() => api.current?.reset()}>Ver tudo</button>}
+        </div>
+      )}
+    </>
+  );
 }

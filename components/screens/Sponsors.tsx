@@ -1,5 +1,5 @@
 "use client";
-import { acceptSponsor, money, negotiateSponsor, objectiveText, sponsorSlots } from "@/game/market";
+import { acceptSponsor, freeSponsorSlots, money, negotiateSponsor, objectiveText, sponsorSlots } from "@/game/market";
 import { playerTeam, rngFor } from "@/game/season";
 import { useGame } from "../ctx";
 import { CarSprite } from "../CarSprite";
@@ -11,6 +11,13 @@ export default function Sponsors() {
   const team = playerTeam(world);
   const slots = sponsorSlots(world);
   const used = { principal: p.sponsors.filter((s) => s.slot === "principal").length, secundário: p.sponsors.filter((s) => s.slot === "secundário").length };
+  const free = freeSponsorSlots(world);
+  const lvl = p.facilities.commercial.level;
+  // nível do Comercial que libera cada vaga secundária (2ª no nível 1, 3ª no 3, 4ª, 5ª e 6ª no 5)
+  const SEC_UNLOCK = [0, 1, 3, 5, 5, 5];
+  const secTotal = SEC_UNLOCK.length;
+  const fits = (slot: "principal" | "secundário") => p.sponsorOffers.filter((o) => o.slot === slot).length;
+  const goOffers = () => document.getElementById("ofertas")?.scrollIntoView({ behavior: "smooth", block: "start" });
 
   return (
     <>
@@ -18,13 +25,49 @@ export default function Sponsors() {
         <div>
           <h1>Patrocínios</h1>
           <p>
-            Vagas: principal {used.principal}/{slots.principal} · secundários {used.secundário}/{slots.secundário}. Os valores crescem com a reputação da equipe e o setor Comercial. Novas ofertas chegam na virada do ano e quando o Comercial sobe de nível.
+            Os valores crescem com a reputação da equipe e o setor Comercial. Novas ofertas chegam na virada do ano, quando o Comercial sobe de nível e quando há vaga livre no carro.
           </p>
         </div>
       </div>
+      <section className="panel slotboard" aria-label="Vagas de patrocínio no carro">
+        <div className="row between wrap">
+          <h3 style={{ margin: 0 }}>Vagas no carro</h3>
+          <span className={free.principal + free.secundário > 0 ? "good" : "muted"}>
+            {free.principal + free.secundário > 0 ? `${free.principal + free.secundário} vaga${free.principal + free.secundário > 1 ? "s" : ""} livre${free.principal + free.secundário > 1 ? "s" : ""}` : "Todas as vagas ocupadas"} · Comercial nível {lvl}
+          </span>
+        </div>
+        <div className="slotgrid">
+          {Array.from({ length: slots.principal }).map((_, i) => {
+            const d = p.sponsors.filter((s) => s.slot === "principal")[i];
+            const s = d && world.sponsors.find((x) => x.id === d.sponsorId)!;
+            return s ? (
+              <div key={"p" + i} className="slot main filled"><span className="slot-kind">Principal</span><SponsorLogo s={s} size={36} /><b>{s.name}</b><span className="num">{money(d.base)}</span></div>
+            ) : (
+              <button key={"p" + i} className="slot main open" onClick={goOffers}><span className="slot-kind">Principal</span><b>Vaga livre</b><span>{fits("principal") ? `${fits("principal")} oferta${fits("principal") > 1 ? "s" : ""} cabe${fits("principal") > 1 ? "m" : ""} aqui` : "sem oferta agora"}</span></button>
+            );
+          })}
+          {Array.from({ length: secTotal }).map((_, i) => {
+            const d = p.sponsors.filter((s) => s.slot === "secundário")[i];
+            const s = d && world.sponsors.find((x) => x.id === d.sponsorId)!;
+            if (i >= slots.secundário)
+              return (
+                <div key={"s" + i} className={"slot locked" + (i >= 4 ? " bonus" : "")} title={`Libera no Comercial nível ${SEC_UNLOCK[i]}`}>
+                  <span className="slot-kind">Secundário</span>
+                  <b>Bloqueada</b>
+                  <span>{i >= 4 ? "Vaga extra do " : ""}Comercial nível {SEC_UNLOCK[i]}</span>
+                </div>
+              );
+            return s ? (
+              <div key={"s" + i} className="slot filled"><span className="slot-kind">Secundário</span><SponsorLogo s={s} size={30} /><b>{s.name}</b><span className="num">{money(d.base)}</span></div>
+            ) : (
+              <button key={"s" + i} className="slot open" onClick={goOffers}><span className="slot-kind">Secundário</span><b>Vaga livre</b><span>{fits("secundário") ? `${fits("secundário")} oferta${fits("secundário") > 1 ? "s" : ""} na mesa` : "sem oferta agora"}</span></button>
+            );
+          })}
+        </div>
+      </section>
       <div className="grid g-main">
         <div className="stack" style={{ gap: 16 }}>
-          <section className="panel">
+          <section className="panel" id="ofertas">
             <h3>Ofertas na mesa</h3>
             {p.sponsorOffers.length === 0 && <p className="muted">Nenhuma oferta aberta agora.</p>}
             <div className="stack">
@@ -37,7 +80,7 @@ export default function Sponsors() {
                       <div className="row">
                         <SponsorLogo s={s} size={48} />
                         <div>
-                          <b>{s.name}</b> <span className="chip">{o.slot}</span>
+                          <b>{s.name}</b> <span className="chip">{o.slot}</span> <span className={"chip " + (full ? "bad" : "good")}>{full ? "sem vaga livre" : "cabe numa vaga livre"}</span>
                           <div className="muted" style={{ fontSize: 13 }}>{s.industry} · contrato até {o.untilYear} · paciência {"●".repeat(o.patience)}</div>
                         </div>
                       </div>

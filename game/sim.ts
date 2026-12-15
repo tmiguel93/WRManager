@@ -136,6 +136,26 @@ export interface RaceState {
   rainP?: number; // chance de começar a chover por minuto de prova
   rainStopP?: number; // chance de parar por minuto
   teamOrders?: boolean; // ordens permitidas nesta corrida
+  injuries?: { driverId: string; weeks: number; what: string }[];
+  fx?: { lap: number; kind: "pass" | "crash" | "fail" | "pit" | "pen" | "fast" | "contact" | "injury"; a: string; b?: string; text?: string }[];
+}
+
+type Fx = NonNullable<RaceState["fx"]>[number];
+/** Evento visual para o mapa (todos os carros, não só os do jogador). */
+function fx(st: RaceState, e: Fx) {
+  (st.fx = st.fx || []).push(e);
+  if (st.fx.length > 400) st.fx.splice(0, st.fx.length - 400);
+}
+
+const INJURY_WHAT = ["fratura no punho", "concussão", "costela trincada", "lesão no pescoço", "entorse no tornozelo", "lesão no ombro"];
+/** Batida forte pode machucar: fora de 2 semanas a 1 mês. */
+function maybeInjure(st: RaceState, driverId: string, p: number, rng: RNG, lapNo: number, name: string, player: boolean) {
+  if (!rng.chance(p)) return;
+  const weeks = rng.int(2, 4);
+  const what = rng.pick(INJURY_WHAT);
+  st.injuries = [...(st.injuries || []), { driverId, weeks, what }];
+  st.log.push({ lap: lapNo, text: `${name} saiu do carro com dores e foi levado ao centro médico.`, tone: player ? "bad" : "pen", driverId, kind: "crash" });
+  fx(st, { lap: lapNo, kind: "injury", a: driverId });
 }
 
 export const isEnd = (st: RaceState | null | undefined) => !!st?.endurance;
@@ -427,6 +447,7 @@ function penalize(st: RaceState, c: CarState, lapNo: number, kind: "time" | "dt"
     c.pens.push(`S&G ${sec} s`);
   }
   const what = kind === "time" ? `${sec} s de punição` : kind === "dt" ? "drive-through" : `stop & go de ${sec} s`;
+  fx(st, { lap: lapNo, kind: "pen", a: c.driverId, text: kind === "time" ? `+${sec} s` : kind === "dt" ? "DT" : `S&G` });
   const who = name(atWheel(c));
   st.log.push({ lap: lapNo, text: `Comissários: ${what} para ${who} (${why}).`, tone: c.player ? "bad" : "pen", driverId: c.driverId, kind: "pen" });
   void rng;
@@ -740,6 +761,8 @@ export function stepLap(world: World, st: RaceState): RaceState {
         c.dnfAt = at;
         incidents.push({ kind: "crash", car: c, at });
         st.log.push({ lap: lapNo, text: `${name(c.driverId)} bateu e está fora da corrida.`, tone: "bad", driverId: c.driverId, kind: "crash" });
+        fx(st, { lap: lapNo, kind: "crash", a: c.driverId });
+        maybeInjure(st, c.driverId, st.wet ? 0.3 : 0.22, rng, lapNo, name(c.driverId), c.player);
         continue;
       }
       const loss = rng.range(1.5, 5);
@@ -755,6 +778,7 @@ export function stepLap(world: World, st: RaceState): RaceState {
       c.dnfAt = at;
       incidents.push({ kind: "fail", car: c, at });
       st.log.push({ lap: lapNo, text: `${name(c.driverId)} abandona: problema de ${c.dnf.toLowerCase()}.`, tone: "bad", driverId: c.driverId, kind: "fail" });
+      fx(st, { lap: lapNo, kind: "fail", a: c.driverId, text: c.dnf });
       continue;
     }
     // pit stop
@@ -819,6 +843,7 @@ export function stepLap(world: World, st: RaceState): RaceState {
       }
       t += lane + stop;
       c.lastStop = stop;
+      fx(st, { lap: lapNo, kind: "pit", a: c.driverId, text: `${stop.toFixed(1)} s` });
       c.tyre = next;
       c.tyreAge = 0;
       c.stops += 1;
@@ -879,6 +904,7 @@ export function stepLap(world: World, st: RaceState): RaceState {
         if (rng.chance(contactP)) {
           const loss = rng.range(2, 6);
           ahead.total += loss;
+          fx(st, { lap: lapNo, kind: "contact", a: me.driverId, b: ahead.driverId });
           const verdict = rng.next();
           if (verdict < 0.45) penalize(st, me, lapNo, "time", rng.chance(0.6) ? 5 : 10, `causou colisão com ${name(ahead.driverId)}`, name, rng);
           else st.log.push({ lap: lapNo, text: `Toque entre ${name(me.driverId)} e ${name(ahead.driverId)}. Comissários: incidente de corrida, sem punição.`, tone: me.player || ahead.player ? "info" : "pen", driverId: me.driverId, kind: "pen" });
@@ -891,6 +917,7 @@ export function stepLap(world: World, st: RaceState): RaceState {
       }
       if (rng.chance(clamp(chance, 0.05, 0.97))) {
         if ((flag === "yellow" || flag === "dyellow") && !aheadPitted && rng.chance(0.1)) penalize(st, me, lapNo, "time", 10, "ultrapassagem sob bandeira amarela", name, rng);
+        if (!aheadPitted) fx(st, { lap: lapNo, kind: "pass", a: me.driverId, b: ahead.driverId });
         if (me.player && !aheadPitted) st.log.push({ lap: lapNo, text: `${name(me.driverId)} passou ${name(ahead.driverId)}.`, tone: "good", driverId: me.driverId, kind: "pass" });
         if (ahead.player && !aheadPitted) st.log.push({ lap: lapNo, text: `${name(ahead.driverId)} foi ultrapassado por ${name(me.driverId)}.`, tone: "bad", driverId: me.driverId, kind: "lost" });
         order[i - 1] = me;
@@ -928,7 +955,10 @@ export function stepLap(world: World, st: RaceState): RaceState {
 
   if (st.fastest && st.fastest.time && lapNo > 1 && !neutral) {
     const f = st.cars.find((c) => c.driverId === st.fastest!.driverId);
-    if (f && f.lastLap === st.fastest.time) st.log.push({ lap: lapNo, text: `Volta mais rápida: ${name(f.driverId)} ${fmtLap(f.lastLap)}.`, tone: "fast", driverId: f.driverId, kind: "fast" });
+    if (f && f.lastLap === st.fastest.time) {
+      st.log.push({ lap: lapNo, text: `Volta mais rápida: ${name(f.driverId)} ${fmtLap(f.lastLap)}.`, tone: "fast", driverId: f.driverId, kind: "fast" });
+      fx(st, { lap: lapNo, kind: "fast", a: f.driverId, text: fmtLap(f.lastLap) });
+    }
   }
 
   if (lapNo >= st.laps) {
@@ -1148,6 +1178,8 @@ function stepEndurance(world: World, st: RaceState): RaceState {
         c.dnfAt = at;
         incidents.push({ kind: "crash", car: c, at });
         st.log.push({ lap: lapNo, text: `${name(id)} bateu forte. Carro #${c.grid} fora.`, tone: "bad", driverId: c.driverId, kind: "crash" });
+        fx(st, { lap: lapNo, kind: "crash", a: c.driverId });
+        maybeInjure(st, id, 0.2, rng, lapNo, name(id), c.player);
         continue;
       }
       if (r < 0.3) {
@@ -1173,6 +1205,7 @@ function stepEndurance(world: World, st: RaceState): RaceState {
         c.dnfAt = at;
         incidents.push({ kind: "fail", car: c, at });
         st.log.push({ lap: lapNo, text: `Carro #${c.grid} (${name(id)}) abandona: ${part}.`, tone: "bad", driverId: c.driverId, kind: "fail" });
+        fx(st, { lap: lapNo, kind: "fail", a: c.driverId, text: part });
         continue;
       }
       const loss = rng.range(120, 420);
@@ -1227,6 +1260,7 @@ function stepEndurance(world: World, st: RaceState): RaceState {
       const lane = st.pitLoss * laneFactor + rng.gauss(0, 0.8);
       const loss = lane + stop;
       c.lastStop = stop;
+      fx(st, { lap: lapNo, kind: "pit", a: c.driverId, text: `${Math.round(stop)} s` });
       t += loss;
       if (fuelPart) c.fuel = c.stintLaps!;
       if (tyreDue) {

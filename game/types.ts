@@ -13,6 +13,8 @@ export interface Contract {
   pointsBonus: number; // por ponto marcado
   releaseClause: number; // multa rescisória
   status: "num1" | "num2" | "equal";
+  reserveFor?: string; // substituto temporário de um piloto lesionado
+  fromAcademy?: boolean; // volta para a Academy quando o titular se recuperar
 }
 
 export interface DriverStats {
@@ -42,6 +44,7 @@ export interface Driver {
   teamId: string | null;
   contract: Contract | null;
   academy: boolean;
+  injury?: { weeksLeft: number; weeks: number; what: string };
   retired?: boolean;
   stats: DriverStats;
   season: { points: number; wins: number; podiums: number; best: number };
@@ -65,7 +68,9 @@ export interface Team {
   colors: { primary: string; secondary: string; accent: string };
   logo: LogoSpec;
   tier: number; // 1 = elite, 10 = base
-  driverIds: string[];
+  driverIds: string[]; // escalação ativa
+  injured?: string[]; // lesionados (continuam com contrato, fora da escalação)
+  bench?: string[]; // recuperados sem vaga na escalação
   parts: Record<PartKey, number>; // 0-100 relativo à categoria
   reliability: number; // 0-100
   reputation: number;
@@ -229,6 +234,7 @@ export interface Mods {
   reputationGain: number;
   supplierDiscount: number; // chance extra
   peak: number; // pace %
+  devLines: number; // linhas de desenvolvimento extras
 }
 
 export interface NewsItem {

@@ -536,3 +536,32 @@ body::before {
 .bwflag { display: inline-block; width: 12px; height: 9px; margin-left: 5px; vertical-align: 0; background: linear-gradient(135deg, #111 0 50%, #fff 50% 100%); border: 1px solid #888; }
 .penlog { color: #f0b429; }
 .orders-team { border-left: 3px solid var(--team); }
+
+/* ——— vagas de patrocínio ——— */
+.slotboard { margin-bottom: 16px; }
+.slotgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin-top: 12px; }
+.slot { position: relative; display: grid; gap: 4px; align-content: start; justify-items: start; min-height: 104px; padding: 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--asphalt); text-align: left; font: inherit; color: inherit; }
+.slot.main { grid-column: span 2; border-color: var(--team); }
+.slot .slot-kind { font-size: 11px; color: var(--muted); }
+.slot b { font-size: 15px; }
+.slot span:last-child { font-size: 13px; color: var(--muted); }
+.slot.open { border: 2px dashed var(--green, #2bb673); background: rgba(43,182,115,.06); cursor: pointer; }
+.slot.open b { color: var(--green, #2bb673); }
+.slot.open:hover { background: rgba(43,182,115,.12); }
+.slot.open:focus-visible { outline: 2px solid var(--team); outline-offset: 2px; }
+.slot.locked { opacity: .55; border-style: dashed; background: repeating-linear-gradient(135deg, transparent 0 8px, rgba(255,255,255,.03) 8px 16px); }
+.slot.locked.bonus { opacity: .8; border-color: #f0b429; }
+.slot.locked.bonus b { color: #f0b429; }
+.chip.good { border-color: var(--green, #2bb673); color: var(--green, #2bb673); }
+.chip.bad { border-color: var(--red); color: var(--red); }
+@media (max-width: 640px) { .slot.main { grid-column: span 1; } }
+.panel.injury { border-left: 3px solid var(--amber, #f0b429); }
+.panel.injury.urgent { border-left-color: var(--red); }
+.injbar { width: 160px; height: 8px; border-radius: 4px; background: rgba(255,255,255,.08); overflow: hidden; }
+.injbar i { display: block; height: 100%; background: var(--green, #2bb673); }
+
+/* ——— zoom do mapa ——— */
+.zoomctl { position: absolute; left: 12px; bottom: 12px; z-index: 3; display: flex; gap: 4px; }
+.zoomctl .btn { min-width: 34px; justify-content: center; background: rgba(12,15,20,.8); backdrop-filter: blur(4px); }
+.racecanvas.zoomed { cursor: grab; touch-action: none; }
+.racecanvas.zoomed:active { cursor: grabbing; }

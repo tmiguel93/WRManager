@@ -5,6 +5,7 @@ import { Stinger, useStinger } from "./Stinger";
 import ShaderBackdrop from "./ShaderBackdrop";
 import MoneyTicker from "./MoneyTicker";
 import { cat, isWindow, weekLabel, VOTE_WEEK } from "@/game/data";
+import { freeSponsorSlots } from "@/game/market";
 import { advanceWeek, answerFamily, answerPromotion, blockers, currentRace, nextRace, playerTeam, vote } from "@/game/season";
 import { isEndurance, seatsFor } from "@/game/data";
 import { useGame } from "./ctx";
@@ -36,6 +37,17 @@ const NAV = [
 
 export default function Shell({ screen, setScreen, onLogout, onReset, registerGo }: { screen: string; setScreen: (s: string) => void; onLogout: () => void; onReset: () => void; registerGo: (fn: (s: string) => void) => void }) {
   const { world, act, toast, saveState } = useGame();
+  // lesionado sem substituto: não dá para abrir a corrida com um carro a menos
+  const openRace = (idx: number | null) => {
+    if (idx === null) return;
+    const t = playerTeam(world);
+    if ((t.injured || []).length && t.driverIds.length < seatsFor(t.tier)) {
+      toast("Piloto lesionado sem substituto. Escale alguém na tela de Pilotos.", "bad");
+      setScreen("pilotos");
+      return;
+    }
+    setRacing(idx);
+  };
   const team = playerTeam(world);
   const [racing, setRacingRaw] = useState<number | null>(null);
   const { state: sting, run } = useStinger();
@@ -62,11 +74,13 @@ export default function Shell({ screen, setScreen, onLogout, onReset, registerGo
   const nr = nextRace(world);
   const window = isWindow(world.week);
   const phaseLabel = window ? "Janela de negociações" : world.phase === "season" ? "Temporada" : world.phase === "preseason" ? "Pré-temporada" : "Fim de temporada";
-  const offersBadge = world.player.sponsorOffers.length;
+  // patrocínios: ofertas que cabem numa vaga livre
+  const freeSlots = freeSponsorSlots(world);
+  const offersBadge = world.player.sponsorOffers.filter((o) => freeSlots[o.slot] > 0).length;
 
   function advance(untilEvent: boolean) {
     if (raceIdx !== null) {
-      setRacing(raceIdx);
+      openRace(raceIdx);
       return;
     }
     const res = act((w) => {
@@ -139,7 +153,7 @@ export default function Shell({ screen, setScreen, onLogout, onReset, registerGo
           </div>
           <div className="spacer" />
           {raceIdx !== null ? (
-            <button className="btn primary big pulse" onClick={() => setRacing(raceIdx)}>Ir para o fim de semana</button>
+            <button className="btn primary big pulse" onClick={() => openRace(raceIdx)}>Ir para o fim de semana</button>
           ) : (
             <>
               <button className="btn" onClick={() => advance(true)} disabled={block.length > 0} title="Avança semanas até a próxima corrida ou decisão">
@@ -151,7 +165,7 @@ export default function Shell({ screen, setScreen, onLogout, onReset, registerGo
         </header>
         <main className="main" key={screen}>
           <div className="page-enter">
-          {screen === "painel" && <Dashboard onRace={() => raceIdx !== null && setRacing(raceIdx)} />}
+          {screen === "painel" && <Dashboard onRace={() => openRace(raceIdx)} />}
           {screen === "pilotos" && <Drivers />}
           {screen === "mercado" && <Market />}
           {screen === "carro" && <Car />}

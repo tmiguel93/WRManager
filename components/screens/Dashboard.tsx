@@ -3,6 +3,7 @@ import { cat, isEndurance, isWindow, seatsFor, weekLabel } from "@/game/data";
 import { ovr } from "@/game/generate";
 import TrackCanvas from "../TrackCanvas";
 import { CarSprite } from "../CarSprite";
+import { freeSponsorSlots } from "@/game/market";
 import { blockers, currentRace, nextRace, playerTeam, SUPPLIED, teamStandings } from "@/game/season";
 import { carRating, forecast, weightsFor } from "@/game/sim";
 import { useGame } from "../ctx";
@@ -37,6 +38,12 @@ export default function Dashboard({ onRace }: { onRace: () => void }) {
     Object.values(p.suppliers).reduce((a, d) => a + (d?.cost || 0), 0);
 
   const tasks: { ok: boolean; text: string; go?: string }[] = [];
+  {
+    const fr = freeSponsorSlots(world);
+    const n = fr.principal + fr.secundário;
+    const offers = world.player.sponsorOffers.filter((o) => fr[o.slot] > 0).length;
+    if (n > 0) tasks.push({ ok: false, text: `${n} vaga${n > 1 ? "s" : ""} de patrocínio livre${n > 1 ? "s" : ""}${offers ? ` · ${offers} oferta${offers > 1 ? "s" : ""} cabe${offers > 1 ? "m" : ""} agora` : ""}`, go: "patrocinios" });
+  }
   if (window || world.week <= 5) {
     tasks.push({ ok: team.driverIds.length >= seatsFor(team.tier), text: `Pilotos contratados: ${team.driverIds.length} de ${seatsFor(team.tier)}`, go: "mercado" });
     const sup = SUPPLIED.filter((k) => p.suppliers[k]).length;

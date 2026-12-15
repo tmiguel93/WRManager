@@ -5,8 +5,9 @@ import {
   cat, CHAMP_PRIZE, FACILITIES, isWindow, POINTS, RACE_PRIZE, RULE_POOL, SEASON_END_WEEK, TRAITS, VOTE_WEEK,
 } from "./data";
 import { makeCalendar, makeDriver, ovr, supplierFits, supplierRel, SKILLS } from "./generate";
-import { addFinance, aiFillSeats, genSponsorOffers, money, pushNews } from "./market";
+import { addFinance, aiFillSeats, freeSponsorSlots, genSponsorOffers, money, pushNews } from "./market";
 import { getMods } from "./mods";
+import { applyInjury, weeklyInjuries } from "./injury";
 import { carRating, driverNorm, raceRows, weightsFor, type RaceState } from "./sim";
 import type { DevProject, Driver, FacilityKey, InHousePart, PartKey, SuppliedPart, Team, World } from "./types";
 
@@ -45,9 +46,13 @@ export function blockers(w: World): string[] {
   if (w.player.promotionOffer) out.push("Responda ao convite de promoção de categoria.");
   if (w.player.familyOffer) out.push("Responda ao convite para mudar de modalidade.");
   if (w.week === VOTE_WEEK && !w.rules.voted) out.push("Vote no regulamento da temporada.");
+  // lesionado sem substituto: precisa escalar alguém antes de correr
+  const seatsNow = seatsFor(t.tier);
+  const inj = (t.injured || []).map((id) => w.drivers[id]).filter(Boolean);
+  if (t.driverIds.length < seatsNow && inj.length) out.push(`${inj.map((d) => d.last).join(" e ")} ${inj.length > 1 ? "estão lesionados" : "está lesionado"}: escale um substituto na tela de Pilotos (Academy ou reserva).`);
   if (w.week === 5) {
-    const seats = seatsFor(t.tier);
-    if (t.driverIds.length < seats) out.push(`Contrate ${seats - t.driverIds.length} piloto(s) antes da primeira etapa.`);
+    const seats = seatsNow;
+    if (t.driverIds.length < seats && !inj.length) out.push(`Contrate ${seats - t.driverIds.length} piloto(s) antes da primeira etapa.`);
     const miss = SUPPLIED.filter((p) => !w.player.suppliers[p]);
     if (miss.length) out.push(`Feche contrato de fornecimento: ${miss.map((p) => ({ engine: "motor", gearbox: "câmbio", clutch: "embreagem", fuel: "combustível" })[p]).join(", ")}.`);
   }
@@ -74,6 +79,8 @@ export function advanceWeek(w: World): string[] {
   const team = playerTeam(w);
   const scale = cat(team.tier).budgetScale;
 
+  weeklyInjuries(w);
+
   // desenvolvimento
   for (const dp of p.dev) {
     dp.weeksLeft -= 1;
@@ -90,7 +97,13 @@ export function advanceWeek(w: World): string[] {
         f.level = f.building.toLevel;
         f.building = undefined;
         pushNews(w, `${FACILITIES[k].name} chegou ao nível ${f.level}`, "good");
-        if (k === "commercial") genSponsorOffers(w, rng);
+        if (k === "commercial") {
+          genSponsorOffers(w, rng);
+          if (f.level >= 5) {
+            genSponsorOffers(w, rng, { slot: "secundário", n: 2 });
+            pushNews(w, "Comercial nível 5: 2 vagas extras de patrocínio", "good", "A estrutura comercial completa abre espaço para mais dois patrocinadores secundários. Há ofertas novas na mesa.");
+          }
+        }
       }
     }
   }
@@ -129,6 +142,14 @@ export function advanceWeek(w: World): string[] {
 }
 
 function monthly(w: World, rng: RNG) {
+  // vaga de patrocínio livre atrai propostas
+  const free = freeSponsorSlots(w);
+  for (const slot of ["principal", "secundário"] as const) {
+    if (free[slot] > 0 && !w.player.sponsorOffers.some((o) => o.slot === slot) && rng.chance(0.45)) {
+      genSponsorOffers(w, rng, { slot, n: 1 });
+      pushNews(w, `Proposta para a vaga ${slot === "principal" ? "de patrocinador principal" : "de patrocinador secundário"}`, "info", "Uma empresa viu espaço livre no carro e mandou uma oferta.");
+    }
+  }
   const p = w.player;
   const team = playerTeam(w);
   const mods = getMods(w);
@@ -137,7 +158,8 @@ function monthly(w: World, rng: RNG) {
   const spon = p.sponsors.reduce((a, s) => a + s.base / 13, 0);
   if (spon) addFinance(w, "Patrocínios (parcela)", spon);
   // custos
-  const sal = team.driverIds.reduce((a, id) => a + (w.drivers[id]?.contract?.salary || 0) / 13, 0);
+  // lesionados e banco continuam recebendo
+  const sal = [...team.driverIds, ...(team.injured || []), ...(team.bench || [])].reduce((a, id) => a + (w.drivers[id]?.contract?.salary || 0) / 13, 0);
   if (sal) addFinance(w, "Salários dos pilotos", -sal * mods.costs);
   const sup = Object.values(p.suppliers).reduce((a, d) => a + (d?.cost || 0) / 13, 0);
   if (sup) addFinance(w, "Fornecedores", -sup * mods.costs);
@@ -248,7 +270,7 @@ export function devQuote(w: World, part: InHousePart, focus: keyof typeof DEV_FO
 }
 
 export function devSlots(w: World) {
-  return 1 + (w.player.facilities.factory.level >= 3 ? 1 : 0) + (w.player.facilities.factory.level >= 5 ? 1 : 0);
+  return 1 + getMods(w).devLines + (w.player.facilities.factory.level >= 3 ? 1 : 0) + (w.player.facilities.factory.level >= 5 ? 1 : 0);
 }
 
 export function startDev(w: World, part: InHousePart, focus: keyof typeof DEV_FOCUS) {
@@ -350,6 +372,7 @@ export function releaseYouth(w: World, id: string) {
 
 // ——— Resultado de corrida ———
 export function applyRace(w: World, st: RaceState) {
+  for (const inj of st.injuries || []) applyInjury(w, inj.driverId, inj.weeks, inj.what);
   const ev = w.calendar[st.eventIndex];
   const rows = raceRows(w, st);
   const p = w.player;
@@ -629,7 +652,15 @@ function expireContracts(w: World) {
     if (d.contract && d.contract.untilYear <= w.year && d.teamId) {
       const t = w.teams[d.teamId];
       if (t?.isPlayer) pushNews(w, `Contrato de ${d.first} ${d.last} terminou`, "bad", "Ele agora é agente livre. Negocie na janela se quiser mantê-lo.");
-      if (t) t.driverIds = t.driverIds.filter((x) => x !== d.id);
+      if (t) {
+        t.driverIds = t.driverIds.filter((x) => x !== d.id);
+        t.injured = (t.injured || []).filter((x) => x !== d.id);
+        t.bench = (t.bench || []).filter((x) => x !== d.id);
+      }
+      if (d.contract.fromAcademy && t?.isPlayer) {
+        d.academy = true;
+        w.player.academy.push(d.id);
+      }
       d.teamId = null;
       d.contract = null;
     }

@@ -1,6 +1,8 @@
 "use client";
 import { seatsFor } from "@/game/data";
 import { relationOf } from "@/game/sim";
+import { reserveOptions, signReserve, swapFromBench } from "@/game/injury";
+import { ovr } from "@/game/generate";
 import { useState } from "react";
 import { money, releaseDriver } from "@/game/market";
 import { playerTeam } from "@/game/season";
@@ -30,6 +32,81 @@ export default function Drivers() {
       </div>
       {drivers.length === 0 && (
         <div className="panel"><p>Nenhum piloto contratado. A primeira etapa exige {seatsFor(team.tier) === 3 ? "três (um carro, três pilotos)" : "dois"}.</p><button className="btn primary" onClick={() => go("mercado")}>Abrir o mercado</button></div>
+      )}
+      {(team.injured || []).map((id) => {
+        const inj = world.drivers[id];
+        if (!inj?.injury) return null;
+        const opts = reserveOptions(world, id);
+        const covered = team.driverIds.some((x) => world.drivers[x]?.contract?.reserveFor === id);
+        const sub = team.driverIds.map((x) => world.drivers[x]).find((x) => x?.contract?.reserveFor === id);
+        const pick = (rid: string) => {
+          const err = act((w) => signReserve(w, rid, id));
+          toast(err || "Substituto escalado.", err ? "bad" : "good");
+        };
+        return (
+          <section key={id} className={"panel injury" + (covered ? "" : " urgent")} style={{ marginBottom: 16 }}>
+            <div className="row between wrap" style={{ gap: 10 }}>
+              <div>
+                <b>
+                  {inj.first} {inj.last} está lesionado
+                </b>
+                <div className="muted" style={{ fontSize: 14 }}>
+                  {inj.injury.what} · volta em {inj.injury.weeksLeft} semana{inj.injury.weeksLeft > 1 ? "s" : ""} (de {inj.injury.weeks}) · continua recebendo salário
+                </div>
+              </div>
+              <div className="injbar" aria-label={`Recuperação: ${Math.round((1 - inj.injury.weeksLeft / inj.injury.weeks) * 100)}%`}>
+                <i style={{ width: `${Math.round((1 - inj.injury.weeksLeft / inj.injury.weeks) * 100)}%` }} />
+              </div>
+            </div>
+            {covered ? (
+              <p style={{ marginTop: 8 }}>
+                Substituto: <b>{sub?.first} {sub?.last}</b> {sub?.contract?.fromAcademy ? "(sobe da Academy e volta quando o titular se recuperar)" : "(reserva até a volta do titular)"}.
+              </p>
+            ) : (
+              <div className="grid g2" style={{ marginTop: 10, gap: 14 }}>
+                <div>
+                  <h4 style={{ margin: "0 0 6px" }}>Subir da Academy</h4>
+                  {opts.academy.length === 0 && <p className="dim" style={{ fontSize: 13 }}>Ninguém com 15 anos ou mais na Academy.</p>}
+                  {opts.academy.map((d) => (
+                    <div key={d.id} className="row between" style={{ padding: "4px 0" }}>
+                      <span>{d.first} {d.last} <span className="dim">· {d.age} anos · geral {ovr(d)}</span></span>
+                      <button className="btn small primary" onClick={() => pick(d.id)}>Escalar</button>
+                    </div>
+                  ))}
+                </div>
+                <div>
+                  <h4 style={{ margin: "0 0 6px" }}>Contratar reserva <span className="dim" style={{ fontWeight: 400 }}>até a volta do titular</span></h4>
+                  {opts.free.map(({ d, fee }) => (
+                    <div key={d.id} className="row between" style={{ padding: "4px 0" }}>
+                      <span>{d.first} {d.last} <span className="dim">· {d.age} anos · geral {ovr(d)}</span></span>
+                      <button className="btn small" disabled={fee > world.player.money} onClick={() => pick(d.id)}>{money(fee)}</button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </section>
+        );
+      })}
+      {(team.bench || []).length > 0 && (
+        <section className="panel" style={{ marginBottom: 16 }}>
+          <b>No banco</b>
+          {(team.bench || []).map((id) => {
+            const d = world.drivers[id];
+            return (
+              <div key={id} className="row between wrap" style={{ marginTop: 6, gap: 6 }}>
+                <span>{d.first} {d.last} <span className="dim">· recuperado, sem vaga · geral {ovr(d)}</span></span>
+                <span className="row wrap" style={{ gap: 4 }}>
+                  {drivers.map((o) => (
+                    <button key={o.id} className="btn small" onClick={() => { const err = act((w) => swapFromBench(w, id, o.id)); toast(err || `${d.last} volta à escalação.`, err ? "bad" : "good"); }}>
+                      No lugar de {o.last}
+                    </button>
+                  ))}
+                </span>
+              </div>
+            );
+          })}
+        </section>
       )}
       {drivers.length >= 2 && (
         <div className="panel" style={{ marginBottom: 16 }}>

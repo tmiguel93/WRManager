@@ -120,11 +120,11 @@ export const FACILITIES: Record<FacilityKey, { name: string; effect: string }> =
   pitCrew: { name: "Centro de pit stop", effect: "Paradas mais rápidas e menos erros nos boxes." },
   academy: { name: "Academy", effect: "Mais vagas e treino melhor para os jovens." },
   scouting: { name: "Olheiros", effect: "Revela o potencial dos pilotos com mais precisão." },
-  commercial: { name: "Comercial", effect: "Patrocínios mais valiosos e mais vagas de patrocinador." },
+  commercial: { name: "Comercial", effect: "Patrocínios mais valiosos e mais vagas de patrocinador. No nível 5, abre 2 vagas extras." },
 };
 export const FACILITY_ORDER: FacilityKey[] = ["factory", "windTunnel", "simulator", "pitCrew", "academy", "scouting", "commercial"];
 
-export const DEFAULT_MODS: Mods = {
+export const DEFAULT_MODS: Mods = { devLines: 0,
   negotiation: 0,
   devGain: 1,
   devCost: 1,
@@ -148,7 +148,7 @@ export const DEFAULT_MODS: Mods = {
 export const PATHS: PathDef[] = [
   { id: "estrategista", name: "Estrategista", pro: "Pit stops 0,8 s mais rápidos e pneus duram 6% mais.", con: "Patrocinadores pagam 8% menos.", mods: { pitLoss: -0.8, tyreDeg: 0.94, sponsorValue: 0.92 } },
   { id: "negociador", name: "Negociador", pro: "+12% de chance de aceitação em qualquer negociação.", con: "Desenvolvimento do carro rende 8% menos.", mods: { negotiation: 0.12, devGain: 0.92 } },
-  { id: "engenheiro", name: "Engenheiro", pro: "Projetos do carro rendem 15% mais.", con: "Pilotos e patrocinadores negociam mais duro (-6%).", mods: { devGain: 1.15, negotiation: -0.06 } },
+  { id: "engenheiro", name: "Engenheiro", pro: "Desenvolve 2 peças ao mesmo tempo desde o início (ex.: eletrônica + suspensão) e projetos rendem 10% mais.", con: "Pilotos e patrocinadores negociam mais duro (-6%).", mods: { devGain: 1.1, negotiation: -0.06, devLines: 1 } },
   { id: "cacador", name: "Caçador de Talentos", pro: "Olheiros muito mais precisos e jovens evoluem 15% mais rápido.", con: "Reputação da equipe cresce 15% mais devagar.", mods: { scouting: 2, driverGrowth: 1.15, reputationGain: 0.85 } },
   { id: "marqueteiro", name: "Marqueteiro", pro: "Patrocínios valem 18% mais.", con: "Pit crew mais lenta (+0,6 s por parada).", mods: { sponsorValue: 1.18, pitLoss: 0.6 } },
   { id: "financista", name: "Financista", pro: "Custos operacionais 12% menores.", con: "Obras nas instalações levam 30% mais tempo.", mods: { costs: 0.88, facilityTime: 1.3 } },

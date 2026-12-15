@@ -214,22 +214,33 @@ export function releaseDriver(world: World, d: Driver) {
 
 export function sponsorSlots(world: World) {
   const lvl = world.player.facilities.commercial.level;
-  return { principal: 1, secundário: 1 + Math.min(3, Math.floor((lvl + 1) / 2)) };
+  // nível 5 do Comercial abre 2 vagas extras de patrocinador secundário
+  return { principal: 1, secundário: 1 + Math.min(3, Math.floor((lvl + 1) / 2)) + (lvl >= 5 ? 2 : 0) };
 }
 
-export function genSponsorOffers(world: World, rng: RNG) {
+/** Vagas livres por tipo. */
+export function freeSponsorSlots(world: World) {
+  const s = sponsorSlots(world);
+  const p = world.player;
+  return {
+    principal: Math.max(0, s.principal - p.sponsors.filter((x) => x.slot === "principal").length),
+    secundário: Math.max(0, s.secundário - p.sponsors.filter((x) => x.slot === "secundário").length),
+  };
+}
+
+export function genSponsorOffers(world: World, rng: RNG, opts: { slot?: "principal" | "secundário"; n?: number } = {}) {
   const p = world.player;
   const team = world.teams[p.teamId];
   const mods = getMods(world);
   const scale = cat(team.tier).budgetScale;
   const taken = new Set([...p.sponsors.map((s) => s.sponsorId), ...p.sponsorOffers.map((o) => o.sponsorId)]);
   const fitting = world.sponsors.filter((s) => !taken.has(s.id) && s.prestige <= team.reputation + 45 + (10 - eqTier(team.tier)) * 4);
-  const n = 2 + Math.floor(p.facilities.commercial.level / 2) + rng.int(0, 2);
+  const n = opts.n ?? 2 + Math.floor(p.facilities.commercial.level / 2) + rng.int(0, 2);
   const commercial = 1 + (p.facilities.commercial.level - 1) * 0.07;
   const media = team.driverIds.some((id) => world.drivers[id]?.traits.includes("Queridinho da Mídia")) ? 1.1 : 1;
   const out: SponsorOffer[] = [];
   for (const s of rng.shuffle(fitting.slice()).slice(0, n)) {
-    const principal = rng.chance(0.4);
+    const principal = opts.slot ? opts.slot === "principal" : rng.chance(0.4);
     const baseV = scale * (principal ? rng.range(170, 300) : rng.range(45, 110)) * (0.8 + s.prestige / 200) * (1 + team.reputation / 150) * commercial * mods.sponsorValue * media * (isEndurance(team.tier) ? 1.3 : 1);
     const objectives: SponsorObjective[] = [];
     const kinds = rng.shuffle(["champPos", "podium", "win", "points", "finishBoth"] as SponsorObjective["kind"][]).slice(0, rng.int(1, 2));
