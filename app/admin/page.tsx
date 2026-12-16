@@ -5,11 +5,11 @@ type Player = { id: number; name: string; email: string; strikes: number | null;
 type Incident = { id: number; user_id: number; name: string; at: string; kind: string; details: any };
 type Suspect = { uid: number; name: string; problems: string[]; total: number };
 
-const KIND: Record<string, string> = { save: "Save alterado", console: "Console aberto", admin: "Suspensão manual", perdao: "Perdoado", reset: "Save resetado" };
+const KIND: Record<string, string> = { save: "Save alterado", console: "Console aberto", admin: "Suspensão manual", perdao: "Perdoado", reset: "Save resetado", "zerar-dinheiro": "Dinheiro zerado" };
 const fmt = (s: string | null) => (s ? new Date(s).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : "—");
 
 export default function AdminPage() {
-  const [data, setData] = useState<{ players: Player[]; incidents: Incident[] } | null>(null);
+  const [data, setData] = useState<{ players: Player[]; incidents: Incident[]; role: "admin" | "mod" } | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [scan, setScan] = useState<{ scanned: number; suspects: Suspect[] } | null>(null);
@@ -44,7 +44,8 @@ export default function AdminPage() {
       <div className="page-head">
         <div>
           <h1>Painel do administrador</h1>
-          <p>Suspensões em escada: 4h, 8h, 12h, 24h, 3 dias, 7 dias e depois permanente. Administradores não são punidos.</p>
+          <p>Suspensões em escada: 4h, 8h, 12h, 24h, 3 dias, 7 dias e depois permanente. {data.role === "mod" ? "Você é moderador: pode perdoar e zerar o dinheiro de um save." : "Administradores não são punidos."}</p>
+          <p className="dim" style={{ fontSize: 13 }}>Para limpar um trapaceiro: zere o dinheiro primeiro, depois perdoe.</p>
         </div>
         <a className="btn" href="/game">Voltar ao jogo</a>
       </div>
@@ -72,15 +73,24 @@ export default function AdminPage() {
                     <td>
                       <div className="row wrap" style={{ gap: 4 }}>
                         {(p.strikes ?? 0) > 0 && <button className="btn small" onClick={() => act("pardon", p.id)}>Perdoar</button>}
-                        {confirm === key("suspend") ? (
-                          <button className="btn small danger" onClick={() => act("suspend", p.id)}>Confirmar suspensão</button>
+                        {confirm === key("zero") ? (
+                          <button className="btn small danger" onClick={() => act("zeromoney", p.id)}>Confirmar: zerar dinheiro</button>
                         ) : (
-                          <button className="btn small ghost" onClick={() => setConfirm(key("suspend"))}>Suspender</button>
+                          <button className="btn small ghost" onClick={() => setConfirm(key("zero"))} disabled={!p.saved_at}>Zerar dinheiro</button>
                         )}
-                        {confirm === key("reset") ? (
-                          <button className="btn small danger" onClick={() => act("reset", p.id)}>Apagar save de vez</button>
-                        ) : (
-                          <button className="btn small ghost" onClick={() => setConfirm(key("reset"))} disabled={!p.saved_at}>Resetar save</button>
+                        {data.role === "admin" && (
+                          <>
+                            {confirm === key("suspend") ? (
+                              <button className="btn small danger" onClick={() => act("suspend", p.id)}>Confirmar suspensão</button>
+                            ) : (
+                              <button className="btn small ghost" onClick={() => setConfirm(key("suspend"))}>Suspender</button>
+                            )}
+                            {confirm === key("reset") ? (
+                              <button className="btn small danger" onClick={() => act("reset", p.id)}>Apagar save de vez</button>
+                            ) : (
+                              <button className="btn small ghost" onClick={() => setConfirm(key("reset"))} disabled={!p.saved_at}>Resetar save</button>
+                            )}
+                          </>
                         )}
                       </div>
                     </td>

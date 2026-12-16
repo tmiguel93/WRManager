@@ -5,9 +5,33 @@ export const LADDER_HOURS = [4, 8, 12, 24, 72, 168];
 
 export type Lock = { locked: boolean; until: string | null; permanent: boolean; strikes: number; reason: string | null };
 
+const listOf = (v?: string) => (v || "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+
+/** Administrador: tudo. Não é punido. */
 export function isAdmin(email?: string | null) {
-  const list = (process.env.ADMIN_EMAILS || "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
-  return !!email && list.includes(email.toLowerCase());
+  return !!email && listOf(process.env.ADMIN_EMAILS).includes(email.toLowerCase());
+}
+
+/** Moderador: vê o painel, perdoa e zera dinheiro. Não reseta save, não suspende e segue sujeito às regras. */
+export function isMod(email?: string | null) {
+  return !!email && listOf(process.env.MOD_EMAILS).includes(email.toLowerCase());
+}
+
+export function roleOf(email?: string | null): "admin" | "mod" | null {
+  return isAdmin(email) ? "admin" : isMod(email) ? "mod" : null;
+}
+
+/** Zera o caixa do save guardado, com lançamento no extrato (o juiz segue batendo extrato e caixa). */
+export async function zeroMoney(uid: number, by: string) {
+  const rows = (await sql()`SELECT data FROM rm_saves WHERE user_id = ${uid}`) as any[];
+  const w = rows[0]?.data;
+  if (!w?.player) return null;
+  const before = Number(w.player.money) || 0;
+  w.player.finance = [{ year: w.year, week: w.week, label: "Ajuste da administração: dinheiro zerado", amount: Math.round(-before) }, ...(w.player.finance || [])].slice(0, 160);
+  w.player.money = 0;
+  await sql()`UPDATE rm_saves SET data = ${JSON.stringify(w)}::jsonb, updated_at = now() WHERE user_id = ${uid}`;
+  await sql()`INSERT INTO rm_incidents (user_id, kind, details) VALUES (${uid}, 'zerar-dinheiro', ${JSON.stringify({ before, by })}::jsonb)`;
+  return before;
 }
 
 export async function getLock(uid: number): Promise<Lock> {
