@@ -1,9 +1,13 @@
 "use client";
-import { acceptSponsor, freeSponsorSlots, money, negotiateSponsor, objectiveText, sponsorSlots } from "@/game/market";
+import { useState } from "react";
+import { acceptSponsor, freeSponsorSlots, money, negotiateSponsor, objectiveText, sponsorAskChance, sponsorSlots, takeSponsorCounter } from "@/game/market";
+import type { SponsorOffer } from "@/game/types";
 import { playerTeam, rngFor } from "@/game/season";
 import { useGame } from "../ctx";
 import { CarSprite } from "../CarSprite";
-import { SponsorLogo } from "../ui";
+import { Seg, SponsorLogo } from "../ui";
+
+type OfferFilter = "todas" | "principal" | "secundário" | "cabem";
 
 export default function Sponsors() {
   const { world, act, toast } = useGame();
@@ -17,7 +21,16 @@ export default function Sponsors() {
   const SEC_UNLOCK = [0, 1, 3, 5, 5, 5];
   const secTotal = SEC_UNLOCK.length;
   const fits = (slot: "principal" | "secundário") => p.sponsorOffers.filter((o) => o.slot === slot).length;
-  const goOffers = () => document.getElementById("ofertas")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  const [filter, setFilter] = useState<OfferFilter>("todas");
+  const goOffers = (slot?: "principal" | "secundário") => {
+    if (slot) setFilter(slot);
+    document.getElementById("ofertas")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+  const fitsSlot = (o: SponsorOffer) => used[o.slot] < slots[o.slot];
+  const shown = p.sponsorOffers
+    .filter((o) => (filter === "todas" ? true : filter === "cabem" ? fitsSlot(o) : o.slot === filter))
+    .sort((a, b) => Number(fitsSlot(b)) - Number(fitsSlot(a)) || b.base - a.base);
+  const count = (f: OfferFilter) => p.sponsorOffers.filter((o) => (f === "todas" ? true : f === "cabem" ? fitsSlot(o) : o.slot === f)).length;
 
   return (
     <>
@@ -43,7 +56,7 @@ export default function Sponsors() {
             return s ? (
               <div key={"p" + i} className="slot main filled"><span className="slot-kind">Principal</span><SponsorLogo s={s} size={36} /><b>{s.name}</b><span className="num">{money(d.base)}</span></div>
             ) : (
-              <button key={"p" + i} className="slot main open" onClick={goOffers}><span className="slot-kind">Principal</span><b>Vaga livre</b><span>{fits("principal") ? `${fits("principal")} oferta${fits("principal") > 1 ? "s" : ""} cabe${fits("principal") > 1 ? "m" : ""} aqui` : "sem oferta agora"}</span></button>
+              <button key={"p" + i} className="slot main open" onClick={() => goOffers("principal")}><span className="slot-kind">Principal</span><b>Vaga livre</b><span>{fits("principal") ? `${fits("principal")} oferta${fits("principal") > 1 ? "s" : ""} cabe${fits("principal") > 1 ? "m" : ""} aqui` : "sem oferta agora"}</span></button>
             );
           })}
           {Array.from({ length: secTotal }).map((_, i) => {
@@ -60,7 +73,7 @@ export default function Sponsors() {
             return s ? (
               <div key={"s" + i} className="slot filled"><span className="slot-kind">Secundário</span><SponsorLogo s={s} size={30} /><b>{s.name}</b><span className="num">{money(d.base)}</span></div>
             ) : (
-              <button key={"s" + i} className="slot open" onClick={goOffers}><span className="slot-kind">Secundário</span><b>Vaga livre</b><span>{fits("secundário") ? `${fits("secundário")} oferta${fits("secundário") > 1 ? "s" : ""} na mesa` : "sem oferta agora"}</span></button>
+              <button key={"s" + i} className="slot open" onClick={() => goOffers("secundário")}><span className="slot-kind">Secundário</span><b>Vaga livre</b><span>{fits("secundário") ? `${fits("secundário")} oferta${fits("secundário") > 1 ? "s" : ""} na mesa` : "sem oferta agora"}</span></button>
             );
           })}
         </div>
@@ -68,41 +81,26 @@ export default function Sponsors() {
       <div className="grid g-main">
         <div className="stack" style={{ gap: 16 }}>
           <section className="panel" id="ofertas">
-            <h3>Ofertas na mesa</h3>
-            {p.sponsorOffers.length === 0 && <p className="muted">Nenhuma oferta aberta agora.</p>}
+            <div className="row between wrap" style={{ marginBottom: 10 }}>
+              <h3 style={{ margin: 0 }}>Ofertas na mesa</h3>
+              <Seg
+                label="Filtrar ofertas"
+                value={filter}
+                onChange={setFilter}
+                options={[
+                  { v: "todas", l: `Todas (${count("todas")})` },
+                  { v: "principal", l: `Principal (${count("principal")})` },
+                  { v: "secundário", l: `Secundário (${count("secundário")})` },
+                  { v: "cabem", l: `Cabem numa vaga (${count("cabem")})` },
+                ]}
+              />
+            </div>
+            {p.sponsorOffers.length === 0 && <p className="muted">Nenhuma oferta aberta agora. Vagas livres atraem propostas todo mês.</p>}
+            {p.sponsorOffers.length > 0 && shown.length === 0 && <p className="muted">Nenhuma oferta com esse filtro.</p>}
             <div className="stack">
-              {p.sponsorOffers.map((o) => {
-                const s = world.sponsors.find((x) => x.id === o.sponsorId)!;
-                const full = used[o.slot] >= slots[o.slot];
-                return (
-                  <div key={o.id} className="panel" style={{ background: "var(--asphalt)" }}>
-                    <div className="row between wrap">
-                      <div className="row">
-                        <SponsorLogo s={s} size={48} />
-                        <div>
-                          <b>{s.name}</b> <span className="chip">{o.slot}</span> <span className={"chip " + (full ? "bad" : "good")}>{full ? "sem vaga livre" : "cabe numa vaga livre"}</span>
-                          <div className="muted" style={{ fontSize: 13 }}>{s.industry} · contrato até {o.untilYear} · paciência {"●".repeat(o.patience)}</div>
-                        </div>
-                      </div>
-                      <div className="num" style={{ fontSize: 22 }}>{money(o.base)}<span className="muted" style={{ fontSize: 13 }}> /temporada</span></div>
-                    </div>
-                    <ul style={{ margin: "8px 0", paddingLeft: 18, fontSize: 14 }}>
-                      {o.objectives.map((ob, i) => <li key={i}>{objectiveText(ob)}: <b className="num">+{money(ob.bonus)}</b></li>)}
-                    </ul>
-                    <div className="row wrap">
-                      {[0.05, 0.1, 0.2].map((pct) => (
-                        <button key={pct} className="btn small" onClick={() => { const r = act((w) => negotiateSponsor(w, o.id, pct, rngFor(w, Math.round(pct * 100) + o.patience * 7 + o.base))); toast(r.message, r.ok ? "good" : "bad"); }}>
-                          Pedir +{Math.round(pct * 100)}%
-                        </button>
-                      ))}
-                      <span style={{ flex: 1 }} />
-                      <button className="btn small primary" disabled={full} title={full ? "Sem vaga para esse tipo de patrocinador" : ""} onClick={() => { const err = act((w) => acceptSponsor(w, o.id)); toast(err || `Contrato com ${s.name} assinado.`, err ? "bad" : "good"); }}>
-                        Assinar
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
+              {shown.map((o) => (
+                <OfferCard key={o.id} o={o} full={!fitsSlot(o)} />
+              ))}
             </div>
           </section>
         </div>
@@ -138,5 +136,58 @@ export default function Sponsors() {
         </div>
       </div>
     </>
+  );
+}
+
+function OfferCard({ o, full }: { o: SponsorOffer; full: boolean }) {
+  const { world, act, toast } = useGame();
+  const s = world.sponsors.find((x) => x.id === o.sponsorId)!;
+  const [pct, setPct] = useState(10);
+  const chance = sponsorAskChance(world, o.id, pct / 100);
+  const newBase = Math.round(o.base * (1 + pct / 100));
+  const risk = chance >= 0.7 ? "good" : chance >= 0.4 ? "warn" : "bad";
+  return (
+    <div className="panel offer" style={{ background: "var(--asphalt)" }}>
+      <div className="row between wrap">
+        <div className="row">
+          <SponsorLogo s={s} size={48} />
+          <div>
+            <b>{s.name}</b> <span className="chip">{o.slot}</span> <span className={"chip " + (full ? "bad" : "good")}>{full ? "sem vaga livre" : "cabe numa vaga livre"}</span>
+            <div className="muted" style={{ fontSize: 13 }}>
+              {s.industry} · contrato até {o.untilYear} · <span data-tip="Cada pedido recusado gasta paciência. Sem paciência, eles retiram a oferta.">paciência {"●".repeat(Math.max(0, o.patience))}</span> · <span className={(o.weeksLeft ?? 6) <= 2 ? "bad" : ""}>vence em {o.weeksLeft ?? 6} semana{(o.weeksLeft ?? 6) === 1 ? "" : "s"}</span>
+              {o.asked ? <> · já subiu {o.asked}%</> : null}
+            </div>
+          </div>
+        </div>
+        <div className="num" style={{ fontSize: 22 }}>{money(o.base)}<span className="muted" style={{ fontSize: 13 }}> /temporada</span></div>
+      </div>
+      <ul style={{ margin: "8px 0", paddingLeft: 18, fontSize: 14 }}>
+        {o.objectives.map((ob, i) => <li key={i}>{objectiveText(ob)}: <b className="num">+{money(ob.bonus)}</b></li>)}
+      </ul>
+      <div className="askrow">
+        <label>
+          <span>Pedir aumento de <b className="num">{pct}%</b></span>
+          <input type="range" min={1} max={40} value={pct} onChange={(e) => setPct(Number(e.target.value))} aria-label="Porcentagem de aumento a pedir" />
+        </label>
+        <div className="askinfo">
+          <span>Novo valor <b className="num">{money(newBase)}</b></span>
+          <span className={"chance " + risk} data-tip="Estimativa: cresce com a reputação da equipe e cai com o prestígio da marca e com pedidos já aceitos.">chance ~{Math.round(chance * 100)}%</span>
+        </div>
+        <button className="btn small" onClick={() => { const r = act((w) => negotiateSponsor(w, o.id, pct / 100, rngFor(w, pct + o.patience * 7 + o.base))); toast(r.message, r.ok ? "good" : "bad"); }}>
+          Pedir +{pct}%
+        </button>
+        {o.counterPct ? (
+          <button className="btn small" onClick={() => { const m = act((w) => takeSponsorCounter(w, o.id)); if (m) toast(m, "good"); }}>
+            Aceitar meio-termo +{o.counterPct}%
+          </button>
+        ) : null}
+        <span style={{ flex: 1 }} />
+        <span data-tip={full ? "Sem vaga para esse tipo de patrocinador. Encerre um contrato ou suba o Comercial." : undefined}>
+          <button className="btn small primary" disabled={full} onClick={() => { const err = act((w) => acceptSponsor(w, o.id)); toast(err || `Contrato com ${s.name} assinado.`, err ? "bad" : "good"); }}>
+            Assinar
+          </button>
+        </span>
+      </div>
+    </div>
   );
 }

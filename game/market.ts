@@ -24,6 +24,7 @@ export function driverDemand(world: World, d: Driver, team: Team) {
   const o = ovr(d);
   let base = salaryNorm(team.tier, o);
   base *= 1 + (d.reputation - 50) / 250;
+  if (d.traits.includes("Superstar")) base *= 1.2;
   if (d.teamId === team.id) base *= 0.95; // lealdade
   if (d.academy && team.isPlayer && world.player.academy.includes(d.id)) base *= 0.6; // cria da casa
   return Math.round(base);
@@ -35,9 +36,15 @@ export function availability(world: World, d: Driver, team: Team): DriverAvailab
   if (d.retired) return { ok: false, reason: "Aposentado." };
   if (d.teamId === team.id) return { ok: true };
   const pt = preferredTier(d, familyOf(team.tier));
-  if (team.tier > pt + 2) return { ok: false, reason: `Quer correr em categoria mais alta (nível ${cat(pt).short}).` };
+  const homegrown = team.isPlayer && isHomegrown(world, d);
+  if (team.tier > pt + 2 && !homegrown) return { ok: false, reason: `Quer correr em categoria mais alta (nível ${cat(pt).short}).` };
   if (d.age < 15) return { ok: false, reason: "Jovem demais para correr." };
   return { ok: true };
+}
+
+/** Cria da Academy do jogador (ou que veio dela e voltou para renovar). */
+export function isHomegrown(world: World, d: Driver) {
+  return world.player.academy.includes(d.id) || !!d.contract?.fromAcademy || (d.academy && !d.teamId);
 }
 
 export function wantsNum1(d: Driver, team: Team) {
@@ -127,12 +134,20 @@ export function scoreOffer(world: World, d: Driver, team: Team, offer: Offer) {
   } else if (disciplineOf(d) === "poli") {
     reasons.push({ text: "Polivalente: topa fórmula e endurance", tone: "good" });
   }
-  const repFactor = 1 + (team.reputation - d.reputation) / 220;
-  if (repFactor < 0.93) reasons.push({ text: "Acha a equipe pequena para a reputação dele", tone: "bad" });
-  else if (repFactor > 1.07) reasons.push({ text: "Equipe de nome pesa a favor", tone: "good" });
+  const homegrown = team.isPlayer && isHomegrown(world, d);
+  let repFactor = 1 + (team.reputation - d.reputation) / 220;
   const pt = preferredTier(d, familyOf(team.tier));
-  const tierPull = 1 + (pt - team.tier) * 0.04;
-  if (tierPull < 0.97) reasons.push({ text: `Sonha com categoria mais alta (${cat(pt).short})`, tone: "bad" });
+  let tierPull = 1 + (pt - team.tier) * 0.04;
+  if (homegrown) {
+    // cria da casa: confia no projeto e quer subir junto com a equipe
+    repFactor = Math.max(1, repFactor);
+    tierPull = 1.06;
+    reasons.push({ text: "Cria da Academy: quer subir de categoria junto com a equipe", tone: "good" });
+  } else {
+    if (repFactor < 0.93) reasons.push({ text: "Acha a equipe pequena para a reputação dele", tone: "bad" });
+    else if (repFactor > 1.07) reasons.push({ text: "Equipe de nome pesa a favor", tone: "good" });
+    if (tierPull < 0.97) reasons.push({ text: `Sonha com categoria mais alta (${cat(pt).short})`, tone: "bad" });
+  }
   const moodF = d.mood ?? 1;
   if (moodF < 0.97) reasons.push({ text: "Já está impaciente com as tentativas", tone: "bad" });
   let score = (value / need) * repFactor * tierPull * (1 + mods.negotiation) * moodF;
@@ -355,14 +370,23 @@ export function genSponsorOffers(world: World, rng: RNG, opts: { slot?: "princip
   const mods = getMods(world);
   const scale = cat(team.tier).budgetScale;
   const taken = new Set([...p.sponsors.map((s) => s.sponsorId), ...p.sponsorOffers.map((o) => o.sponsorId)]);
-  const fitting = world.sponsors.filter((s) => !taken.has(s.id) && s.prestige <= team.reputation + 45 + (10 - eqTier(team.tier)) * 4);
+  const limit = team.reputation + 45 + (10 - eqTier(team.tier)) * 4;
+  let fitting = world.sponsors.filter((s) => !taken.has(s.id) && s.prestige <= limit);
   const n = opts.n ?? 2 + Math.floor(p.facilities.commercial.level / 2) + rng.int(0, 2);
+  // nunca fica sem proposta: se faltar empresa do porte da equipe, entram as mais modestas que sobraram
+  if (fitting.length < n) {
+    const rest = world.sponsors.filter((s) => !taken.has(s.id) && s.prestige > limit).sort((a, b) => a.prestige - b.prestige);
+    fitting = fitting.concat(rest.slice(0, n - fitting.length));
+  }
   const commercial = 1 + (p.facilities.commercial.level - 1) * 0.07;
-  const media = team.driverIds.some((id) => world.drivers[id]?.traits.includes("Queridinho da Mídia")) ? 1.1 : 1;
+  const media = team.driverIds.reduce((m, id) => {
+    const tr = world.drivers[id]?.traits || [];
+    return m * (tr.includes("Queridinho da Mídia") ? 1.1 : 1) * (tr.includes("Superstar") ? 1.25 : 1);
+  }, 1);
   const out: SponsorOffer[] = [];
   for (const s of rng.shuffle(fitting.slice()).slice(0, n)) {
     const principal = opts.slot ? opts.slot === "principal" : rng.chance(0.4);
-    const baseV = scale * (principal ? rng.range(170, 300) : rng.range(45, 110)) * (0.8 + s.prestige / 200) * (1 + team.reputation / 150) * commercial * mods.sponsorValue * media * (isEndurance(team.tier) ? 1.3 : 1);
+    const baseV = scale * (principal ? rng.range(210, 370) : rng.range(60, 140)) * (0.8 + s.prestige / 200) * (1 + team.reputation / 150) * commercial * mods.sponsorValue * media * (isEndurance(team.tier) ? 1.6 : 1);
     const objectives: SponsorObjective[] = [];
     const kinds = rng.shuffle(["champPos", "podium", "win", "points", "finishBoth"] as SponsorObjective["kind"][]).slice(0, rng.int(1, 2));
     for (const k of kinds) {
@@ -380,7 +404,8 @@ export function genSponsorOffers(world: World, rng: RNG, opts: { slot?: "princip
       untilYear: (world.week >= 47 ? world.year + 1 : world.year) + rng.int(0, 2),
       objectives,
       earned: 0,
-      patience: rng.int(1, 3),
+      patience: rng.int(2, 3),
+      weeksLeft: rng.int(6, 10),
     });
   }
   p.sponsorOffers.push(...out);
@@ -401,23 +426,70 @@ export function objectiveText(o: SponsorObjective) {
   }
 }
 
+/** Chance de o patrocinador aceitar um aumento de askPct (0.15 = +15%). */
+export function sponsorAskChance(world: World, offerId: string, askPct: number) {
+  const p = world.player;
+  const o = p.sponsorOffers.find((x) => x.id === offerId);
+  if (!o) return 0;
+  const team = world.teams[p.teamId];
+  const s = world.sponsors.find((x) => x.id === o.sponsorId);
+  const already = (o.asked || 0) / 100; // pedir de novo em cima do que já subiu pesa mais
+  const media = team.driverIds.some((id) => world.drivers[id]?.traits.includes("Superstar")) ? 0.06 : 0;
+  return clamp(0.95 - (askPct + already * 0.8) * 2.8 + team.reputation / 400 - (s?.prestige ?? 50) / 900 + getMods(world).negotiation + media, 0.03, 0.97);
+}
+
 export function negotiateSponsor(world: World, offerId: string, askPct: number, rng: RNG) {
   const p = world.player;
   const o = p.sponsorOffers.find((x) => x.id === offerId);
   if (!o) return { ok: false, message: "Oferta não existe mais." };
-  const team = world.teams[p.teamId];
-  const chance = clamp(0.8 - askPct * 3 + team.reputation / 400 + getMods(world).negotiation, 0.05, 0.95);
+  const chance = sponsorAskChance(world, offerId, askPct);
+  if (askPct <= 0) return { ok: false, message: "Escolha uma porcentagem para pedir." };
   if (rng.chance(chance)) {
     o.base = Math.round(o.base * (1 + askPct));
     o.objectives = o.objectives.map((x) => ({ ...x, bonus: Math.round(x.bonus * (1 + askPct / 2)) }));
-    return { ok: true, message: `Aceitaram: base subiu para ${money(o.base)}.` };
+    o.asked = Math.round((o.asked || 0) + askPct * 100);
+    o.counterPct = undefined;
+    return { ok: true, message: `Aceitaram +${Math.round(askPct * 100)}%: base subiu para ${money(o.base)}.` };
   }
   o.patience -= 1;
   if (o.patience <= 0) {
     p.sponsorOffers = p.sponsorOffers.filter((x) => x.id !== offerId);
     return { ok: false, message: "O patrocinador se irritou e retirou a oferta." };
   }
+  // pedido razoável recusado: eles voltam com um meio-termo
+  const counter = Math.floor(askPct * 100 * rng.range(0.35, 0.6));
+  if (counter >= 2) {
+    o.counterPct = counter;
+    return { ok: false, message: `Recusaram +${Math.round(askPct * 100)}%, mas toparam +${counter}%. A paciência diminuiu.` };
+  }
   return { ok: false, message: "Recusaram o aumento. A oferta continua de pé, mas a paciência diminuiu." };
+}
+
+/** Aceita o meio-termo que o patrocinador ofereceu. */
+export function takeSponsorCounter(world: World, offerId: string) {
+  const o = world.player.sponsorOffers.find((x) => x.id === offerId);
+  if (!o?.counterPct) return null;
+  const pct = o.counterPct / 100;
+  o.base = Math.round(o.base * (1 + pct));
+  o.objectives = o.objectives.map((x) => ({ ...x, bonus: Math.round(x.bonus * (1 + pct / 2)) }));
+  o.asked = Math.round((o.asked || 0) + o.counterPct);
+  o.counterPct = undefined;
+  return `Fechado o meio-termo: base de ${money(o.base)}.`;
+}
+
+/** Ofertas perdem validade com o tempo (senão a fila trava as vagas). */
+export function expireSponsorOffers(world: World) {
+  const p = world.player;
+  const gone: string[] = [];
+  for (const o of p.sponsorOffers) {
+    o.weeksLeft = (o.weeksLeft ?? 6) - 1;
+    if (o.weeksLeft <= 0) gone.push(o.id);
+  }
+  if (gone.length) {
+    const names = p.sponsorOffers.filter((o) => gone.includes(o.id)).map((o) => world.sponsors.find((s) => s.id === o.sponsorId)?.name).filter(Boolean);
+    p.sponsorOffers = p.sponsorOffers.filter((o) => !gone.includes(o.id));
+    pushNews(world, names.length === 1 ? `Oferta de ${names[0]} expirou` : `${names.length} ofertas de patrocínio expiraram`, "info", "Propostas ficam na mesa por algumas semanas. Vagas livres continuam atraindo novas ofertas.");
+  }
 }
 
 export function acceptSponsor(world: World, offerId: string) {

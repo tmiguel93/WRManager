@@ -185,6 +185,9 @@ export interface SponsorDeal {
 export interface SponsorOffer extends SponsorDeal {
   id: string;
   patience: number;
+  weeksLeft?: number; // semanas até a oferta expirar
+  counterPct?: number; // aumento que o patrocinador topa depois de recusar o pedido
+  asked?: number; // quanto já se subiu sobre o valor inicial (%)
 }
 
 export type FacilityKey =

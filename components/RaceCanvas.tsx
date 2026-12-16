@@ -20,7 +20,12 @@ export interface RaceView {
   night?: number; // 0..1: escuridão (endurance atravessa a noite)
 }
 
-type CarVis = { dg: number; g0: number; g1: number; lap: number; lat: number; x: number; y: number; ang: number; parked?: { x: number; y: number; ang: number; side: number }; parkedAt?: number; goneAt?: number; pit: number };
+type CarVis = {
+  dg: number; g0: number; g1: number; p0: number; lap: number; lat: number; x: number; y: number; ang: number;
+  parked?: { x: number; y: number; ang: number; side: number }; parkedAt?: number; goneAt?: number; pit: number;
+  // parada no box: pend = parada a fazer; mode = entrando, parado, saindo
+  pitsSeen?: number; pend?: boolean; mode?: "in" | "stop" | "out"; lastP?: number; lastLap?: number; pendRoll?: number;
+};
 
 function drawSpriteCar(ctx: CanvasRenderingContext2D, img: HTMLCanvasElement, type: string, x: number, y: number, ang: number, o: { player: boolean; scale: number; ring: string }) {
   const [L] = DIMS[type] || DIMS.formula;
@@ -70,11 +75,33 @@ export default function RaceCanvas({
     const world0 = worldRef.current;
     const g = buildTrack(track.seed, track.kind);
     const night = track.id === "sin" || track.id === "bah";
-    const garage = world0
-      ? Object.values(world0.teams)
-          .filter((t) => t.tier === world0.teams[world0.player.teamId].tier)
-          .map((t) => t.colors.primary)
-      : undefined;
+    const garageTeams = world0 ? Object.values(world0.teams).filter((t) => t.tier === world0.teams[world0.player.teamId].tier) : [];
+    const garage = world0 ? garageTeams.map((t) => t.colors.primary) : undefined;
+    // geometria do pit lane, igual à do desenho da pista (render.ts)
+    const nPts = g.pts.length;
+    const sLen = (g.straight.to - g.straight.from + nPts) % nPts;
+    const pitFromI = (g.straight.from + Math.floor(sLen * 0.08)) % nPts;
+    const pitToI = (g.straight.to - Math.floor(sLen * 0.08) + nPts) % nPts;
+    const gFromI = (pitFromI + Math.floor(sLen * 0.08)) % nPts;
+    const gToI = (pitToI - Math.floor(sLen * 0.08) + nPts) % nPts;
+    const fOf = (i: number) => ((((i - g.startIdx) % nPts) + nPts) % nPts) / nPts;
+    const rel = (f: number, a: number) => (((f - a) % 1) + 1) % 1;
+    const pitIn = fOf(pitFromI);
+    const pitSpan = rel(fOf(pitToI), pitIn);
+    const garStart = fOf(gFromI);
+    const garLen = ((gToI - gFromI + nPts) % nPts) / nPts;
+    const nBox = Math.max(1, garageTeams.length || 5);
+    const boxIdx = new Map(garageTeams.map((t, i) => [t.id, i]));
+    const boxOf = (teamId: string) => {
+      let i = boxIdx.get(teamId);
+      if (i === undefined) {
+        let h = 0;
+        for (const ch of teamId) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+        i = h % nBox;
+      }
+      return (garStart + (garLen * (i + 0.5)) / nBox) % 1;
+    };
+    const LANE = 0.5; // velocidade no pit lane, fração da velocidade de pista
     const big = track.kind === "endurance";
     // pista seca e molhada pré-desenhadas; na corrida, a molhada entra conforme a umidade
     const scene = getScene(track, demo ? wet : false, big ? 1.2 : 2, garage);
@@ -236,14 +263,16 @@ export default function RaceCanvas({
           let s = vis.get(c.driverId);
           const gap = leader ? c.total - leader.total : 0;
           if (!s) {
-            s = { dg: gap, g0: gap, g1: gap, lap: st.lap, lat: 0, x: 0, y: 0, ang: 0, pit: 0 };
+            s = { dg: gap, g0: gap, g1: gap, p0: 0, lap: st.lap, lat: 0, x: 0, y: 0, ang: 0, pit: 0, pitsSeen: c.pitLaps.length };
             vis.set(c.driverId, s);
           }
           // a diferença para o líder muda uma vez por volta; anda com ela ao longo da volta
           if (s.lap !== st.lap) {
             s.g0 = s.dg;
             s.g1 = gap;
+            s.p0 = 0;
             s.lap = st.lap;
+            if (s.pend && !s.mode) s.pendRoll = (s.pendRoll || 0) + 1;
           }
           if (c.dnf) {
             // carro já retirado antes de a tela abrir (ou abandonou há muito): não aparece
@@ -266,10 +295,62 @@ export default function RaceCanvas({
             return;
           }
           // posição: interpola a diferença ao longo da volta; quem parou nessa volta passa pela pit lane
-          s.dg = st.finished ? gap : s.g0 + (s.g1 - s.g0) * phase;
           const fl = flagNow(st);
-          const pitting = (c.pitLaps[c.pitLaps.length - 1] === st.lap || fl === "red") && !st.finished;
-          s.pit = pitting && phase > 0.82 ? Math.min(1, s.pit + dt * 2) : Math.max(0, s.pit - dt * 1.5);
+          const B = st.baseLap;
+          // parada nova no box?
+          if (c.pitLaps.length > (s.pitsSeen ?? 0)) {
+            s.pitsSeen = c.pitLaps.length;
+            if (!st.finished && fl !== "red" && !v.lights && st.lap > 0) {
+              s.pend = true;
+              s.mode = undefined;
+              s.pendRoll = 0;
+            }
+          }
+          // quanto a volta andou desde o quadro anterior; trocar a velocidade pode fazer a fase recuar, e isso não é virada de volta
+          const turned = s.lastLap !== undefined && s.lastLap !== st.lap;
+          const dp = s.lastP === undefined ? 0 : turned ? phase + Math.max(0, 1 - s.lastP) : Math.max(0, phase - s.lastP);
+          s.lastP = phase;
+          s.lastLap = st.lap;
+          if (st.finished) {
+            s.dg = gap;
+            s.pend = false;
+            s.mode = undefined;
+          } else if (s.pend && !v.lights && st.lap > 0 && !v.paused) {
+            // a perda do pit fica concentrada no box: anda sem perder até a entrada,
+            // vai devagar pelo pit lane, para na garagem da equipe e sai devagar
+            const box = boxOf(c.teamId);
+            const rBox = rel(box, pitIn);
+            const rNow = () => rel(phase - s!.dg / B, pitIn);
+            if (!s.mode) {
+              const r = rNow();
+              if (r < pitSpan && r < rBox) s.mode = "in";
+              else if ((s.pendRoll || 0) >= 2) s.pend = false; // segurança: nunca prende o carro
+            }
+            if (s.mode === "in") {
+              s.dg += (1 - LANE) * B * dp;
+              if (rNow() >= rBox) s.mode = "stop";
+            }
+            if (s.mode === "stop") {
+              s.dg += B * dp; // parado: a posição não muda enquanto o tempo passa
+              const outLoss = (1 - LANE) * B * rel(fOf(pitToI), box) / LANE;
+              if (s.dg >= s.g1 - outLoss) s.mode = "out";
+            }
+            if (s.mode === "out") {
+              s.dg += (1 - LANE) * B * dp;
+              const r = rNow();
+              if (r >= pitSpan || r < rBox * 0.5) {
+                s.pend = false;
+                s.mode = undefined;
+                s.g0 = s.dg;
+                s.p0 = phase;
+              }
+            }
+          } else if (!s.pend) {
+            const k = s.p0 >= 0.999 ? 1 : Math.max(0, Math.min(1, (phase - s.p0) / (1 - s.p0)));
+            s.dg = s.g0 + (s.g1 - s.g0) * k;
+          }
+          const inLane = s.pend && !!s.mode;
+          s.pit = inLane || (fl === "red" && phase > 0.82 && !st.finished) ? Math.min(1, s.pit + dt * 3) : Math.max(0, s.pit - dt * 2);
           let f: number;
           let targetLat: number;
           if (v.lights || st.lap === 0) {
@@ -283,7 +364,7 @@ export default function RaceCanvas({
             const pp = pointAt(g, f, 0);
             const raceLine = Math.max(-6, Math.min(6, -pointAt(g, f + 0.006, 0).curv * 900));
             targetLat = close ? (idx % 2 ? 5 : -5) : raceLine;
-            targetLat = targetLat * (1 - s.pit) + g.pitSide * 23 * s.pit;
+            targetLat = targetLat * (1 - s.pit) + g.pitSide * (s.mode === "stop" ? 27 : 23) * s.pit;
             s.lat += (targetLat - s.lat) * Math.min(1, dt * 4);
             void pp;
           }
@@ -391,6 +472,12 @@ export default function RaceCanvas({
       const cx = Math.max(halfW, Math.min(g.W - halfW, cam.x));
       const cy = Math.max(halfH, Math.min(g.H - halfH, cam.y));
       camS = { cx, cy, z: cam.z, S };
+      if (process.env.NODE_ENV !== "production") {
+        // atalho de teste: carros no pit lane e onde aparecem na tela
+        const r = canvas.getBoundingClientRect();
+        const k = r.width / canvas.width;
+        (window as any).__pit = [...vis.entries()].filter(([, v]) => v.mode).map(([id, v]) => ({ id, mode: v.mode, x: r.left + (canvas.width / 2 + (v.x - cx) * S * cam.z) * k, y: r.top + (canvas.height / 2 + (v.y - cy) * S * cam.z) * k }));
+      }
 
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, canvas.width, canvas.height);

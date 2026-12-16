@@ -2,13 +2,13 @@ import { RNG, clamp } from "./rng";
 import {
   ENDURANCE_WEEKS,
   baseTier, eqTier, familyOf, isEndurance, seatsFor, topTier,
-  cat, CHAMP_PRIZE, FACILITIES, isWindow, POINTS, RACE_PRIZE, RULE_POOL, SEASON_END_WEEK, TRAITS, VOTE_WEEK,
+  cat, CHAMP_PRIZE, FACILITIES, isWindow, PALETTE, POINTS, RACE_PRIZE, RULE_POOL, SEASON_END_WEEK, SPONSOR_DEF, TRAITS, VOTE_WEEK,
 } from "./data";
-import { makeCalendar, makeDriver, offDiscipline, ovr, rollDiscipline, supplierFits, supplierRel, SKILLS } from "./generate";
-import { addFinance, aiFillSeats, ensureFreePool, freeSponsorSlots, genSponsorOffers, money, pushNews } from "./market";
+import { fillEnduranceGrids, fixDuplicateNames, makeCalendar, makeDriver, nid, offDiscipline, ovr, rollDiscipline, supplierFits, supplierRel, SKILLS } from "./generate";
+import { addFinance, aiFillSeats, ensureFreePool, expireSponsorOffers, freeSponsorSlots, genSponsorOffers, money, pushNews } from "./market";
 import { getMods } from "./mods";
 import { applyInjury, weeklyInjuries } from "./injury";
-import { carRating, driverNorm, raceRows, weightsFor, type RaceState } from "./sim";
+import { bumpRelation, carRating, driverNorm, raceRows, weightsFor, type RaceState } from "./sim";
 import type { DevProject, Driver, FacilityKey, InHousePart, PartKey, SuppliedPart, Team, World } from "./types";
 
 export const IN_HOUSE: InHousePart[] = ["chassis", "suspension", "brakes", "electronics"];
@@ -80,6 +80,8 @@ export function advanceWeek(w: World): string[] {
   const scale = cat(team.tier).budgetScale;
 
   weeklyInjuries(w);
+  expireSponsorOffers(w);
+  weeklyPersonality(w, rng);
 
   // desenvolvimento
   for (const dp of p.dev) {
@@ -146,8 +148,8 @@ function monthly(w: World, rng: RNG) {
   // vaga de patrocínio livre atrai propostas
   const free = freeSponsorSlots(w);
   for (const slot of ["principal", "secundário"] as const) {
-    if (free[slot] > 0 && !w.player.sponsorOffers.some((o) => o.slot === slot) && rng.chance(0.45)) {
-      genSponsorOffers(w, rng, { slot, n: 1 });
+    if (free[slot] > 0 && !w.player.sponsorOffers.some((o) => o.slot === slot) && rng.chance(0.75)) {
+      genSponsorOffers(w, rng, { slot, n: rng.int(1, 2) });
       pushNews(w, `Proposta para a vaga ${slot === "principal" ? "de patrocinador principal" : "de patrocinador secundário"}`, "info", "Uma empresa viu espaço livre no carro e mandou uma oferta.");
     }
   }
@@ -848,6 +850,66 @@ export function upgradeWorld(w: World) {
     if (t && offDiscipline(d, t.tier)) d.discipline = "poli";
     changed = true;
   }
+  if (fillEnduranceGrids(w, rngFor(w, 71)) > 0) changed = true;
   if (ensureFreePool(w, rngFor(w, 77)) > 0) changed = true;
+  if (fixDuplicateNames(w, rngFor(w, 91)) > 0) changed = true;
+  // ofertas de patrocínio antigas ganham prazo (antes nunca venciam)
+  for (const o of w.player.sponsorOffers) if (o.weeksLeft == null) { o.weeksLeft = 4; changed = true; }
+  // empresas novas no mercado de patrocínio
+  const have = new Set(w.sponsors.map((s) => s.name));
+  const r = rngFor(w, 93);
+  for (const [name, industry, prestige] of SPONSOR_DEF) {
+    if (have.has(name)) continue;
+    w.sponsors.push({ id: nid(w, "p"), name, industry, prestige, color: r.pick(PALETTE), logo: { shape: r.pick(["shield", "circle", "chevron", "diamond", "hex", "wing", "bolt", "stripe"] as const), seed: r.int(1, 2 ** 30), mono: name.split(" ").map((s) => s[0]).join("").slice(0, 3) } });
+    changed = true;
+  }
   return changed;
+}
+
+/** Personalidades fortes na equipe do jogador: superstar (patrocínio e noitada) e encrenqueiro. */
+function weeklyPersonality(w: World, rng: RNG) {
+  const team = playerTeam(w);
+  const scale = cat(team.tier).budgetScale;
+  const ids = [...team.driverIds, ...(team.bench || [])];
+  for (const id of ids) {
+    const d = w.drivers[id];
+    if (!d) continue;
+    const name = `${d.first} ${d.last}`;
+    if (d.traits.includes("Superstar")) {
+      // traz patrocínio: empresas procuram a equipe por causa dele
+      if (rng.chance(0.06)) {
+        genSponsorOffers(w, rng, { slot: "secundário", n: 1 });
+        pushNews(w, `Marca quer ${d.last} no carro`, "good", `A fama de ${name} trouxe uma nova proposta de patrocínio. Veja em Patrocínios.`);
+      }
+      if (rng.chance(0.07)) {
+        d.morale = clamp(d.morale - rng.int(6, 12), 0, 100);
+        const missed = rng.chance(0.35);
+        if (missed) addFinance(w, `Multa: ${d.last} faltou a evento de patrocinador`, -Math.round(scale * rng.range(4, 9)));
+        team.reputation = clamp(team.reputation - (missed ? 1 : 0), 0, 100);
+        d.reputation = clamp(d.reputation + 1, 0, 99);
+        pushNews(
+          w,
+          missed ? `${d.last} perde evento do patrocinador após noitada` : `${d.last} flagrado na balada`,
+          "bad",
+          missed ? `${name} não apareceu na ação comercial depois de uma noite longa. A equipe pagou multa contratual e a moral dele caiu.` : `Fotos de ${name} saindo de uma festa às 5 da manhã. A moral e o foco caíram; com moral baixa ele erra mais na pista.`,
+        );
+      }
+    }
+    if (d.traits.includes("Encrenqueiro") && rng.chance(0.06)) {
+      const mate = team.driverIds.find((x) => x !== id);
+      const kind = rng.pick(mate ? ["mate", "press", "fine"] : ["press", "fine"]);
+      if (kind === "mate" && mate) {
+        bumpRelation(w, id, mate, -rng.int(10, 18));
+        d.morale = clamp(d.morale - 4, 0, 100);
+        pushNews(w, `${d.last} bate boca com ${w.drivers[mate]?.last}`, "bad", `Discussão feia no motorhome. A relação entre os dois piorou: ordens de equipe ficam mais difíceis e o risco de toque entre eles aumenta.`);
+      } else if (kind === "press") {
+        team.reputation = clamp(team.reputation - 2, 0, 100);
+        d.morale = clamp(d.morale - 5, 0, 100);
+        pushNews(w, `${d.last} perde a linha com jornalistas`, "bad", `${name} se irritou numa entrevista e a declaração viralizou. Reputação da equipe caiu.`);
+      } else {
+        addFinance(w, `Multa: conduta de ${d.last}`, -Math.round(scale * rng.range(3, 7)));
+        pushNews(w, `Federação multa ${d.last}`, "bad", `${name} foi punido por conduta antidesportiva fora da pista. A equipe paga a multa.`);
+      }
+    }
+  }
 }

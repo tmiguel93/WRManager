@@ -60,26 +60,12 @@ export function makeDriver(
   }
   const traits: string[] = [];
   if (rng.chance(0.12)) traits.push(rng.pick(["Rei da Chuva", "Gestor de Pneus", "Largada Relâmpago", "Muralha", "Predador", "Volta Mágica", "Cabeça Fria", "Engenheiro de Pista"]));
+  // personalidade forte (rara)
+  if (rng.chance(0.035)) traits.push("Superstar");
+  else if (rng.chance(0.05)) traits.push("Encrenqueiro");
   const width = 30;
   const lo = clamp(potential - rng.int(0, width), cur, 99);
-  let first = rng.pick(pool.first);
-  let last = rng.pick(pool.last);
-  const existing = (w as World).drivers;
-  if (existing) {
-    for (let t = 0; t < 12; t++) {
-      let dup = false;
-      for (const k in existing) {
-        const e = existing[k];
-        if (e.last === last && e.first[0] === first[0]) {
-          dup = true;
-          break;
-        }
-      }
-      if (!dup) break;
-      first = rng.pick(pool.first);
-      last = rng.pick(pool.last);
-    }
-  }
+  const { first, last } = uniqueName(rng, (w as World).drivers, pool);
   return {
     id: nid(w as any, "d"),
     first,
@@ -92,7 +78,7 @@ export function makeDriver(
     scoutLo: lo,
     scoutHi: clamp(lo + width, lo, 99),
     traits,
-    reputation: clamp(Math.round(100 - eqTier(tier) * 9 + (cur - c.driverLevel[0]) * 0.8 + rng.gauss(0, 6)), 1, 99),
+    reputation: clamp(Math.round(100 - eqTier(tier) * 9 + (cur - c.driverLevel[0]) * 0.8 + rng.gauss(0, 6) + (traits.includes("Superstar") ? 18 : 0)), 1, 99),
     morale: 70,
     teamId: null,
     contract: null,
@@ -336,7 +322,7 @@ export function generateWorld(setup: PlayerSetup): World {
   const startTier = setup.family === "endurance" ? 20 : 10;
   for (const c of CATEGORIES) {
     const used = new Set<number>();
-    const nTeams = c.family === "endurance" ? 12 : 10;
+    const nTeams = c.family === "endurance" ? ENDURANCE_GRID : 10;
     for (let i = 0; i < nTeams; i++) {
       if (c.tier === startTier && i === nTeams - 1) continue; // vaga do jogador
       let team: Team;
@@ -359,25 +345,7 @@ export function generateWorld(setup: PlayerSetup): World {
           history: [],
         };
       } else {
-        const name = teamName(rng, usedNames);
-        const cols = rng.shuffle(PALETTE.slice()).slice(0, 3);
-        const strength = clamp(Math.round(rng.gauss(50, 11)), 25, 78);
-        team = {
-          id: nid(w, "t"),
-          name,
-          short: shortOf(name),
-          nat: rng.pick(NAT_POOL[natTier(c.tier)]),
-          colors: { primary: cols[0], secondary: cols[1], accent: cols[2] },
-          logo: { shape: rng.pick(SHAPES), seed: rng.int(1, 2 ** 30), mono: shortOf(name) },
-          tier: c.tier,
-          driverIds: [],
-          parts: basePartsFor(rng, strength),
-          reliability: rng.int(62, 86),
-          reputation: clamp(Math.round(100 - eqTier(c.tier) * 8.5 + (strength - 50) * 0.5 + rng.gauss(0, 5)), 3, 95),
-          isPlayer: false,
-          season: { points: 0, wins: 0, podiums: 0 },
-          history: [],
-        };
+        team = makeAITeam(w, rng, c.tier, usedNames);
       }
       w.teams[team.id] = team;
     }
@@ -479,4 +447,107 @@ export function makeAIContract(rng: RNG, d: Driver, tier: number, year: number) 
     releaseClause: Math.round(sal * rng.range(1.5, 4)),
     status: "equal" as const,
   };
+}
+
+/** Nome que ninguém no mundo usa: sem nome e sobrenome iguais, nem mesmo sobrenome com a mesma inicial. */
+export function uniqueName(rng: RNG, drivers: Record<string, Driver> | undefined, pool: { first: string[]; last: string[] }, skipId?: string) {
+  const full = new Set<string>();
+  const initial = new Set<string>();
+  if (drivers)
+    for (const k in drivers) {
+      if (k === skipId) continue;
+      const e = drivers[k];
+      full.add(e.first + "|" + e.last);
+      initial.add(e.first[0] + "|" + e.last);
+    }
+  let first = rng.pick(pool.first);
+  let last = rng.pick(pool.last);
+  for (let t = 0; t < 60 && initial.has(first[0] + "|" + last); t++) {
+    first = rng.pick(pool.first);
+    last = rng.pick(pool.last);
+  }
+  // pool esgotado: sobrenome composto, ainda plausível
+  for (let t = 0; t < 60 && full.has(first + "|" + last); t++) last = `${rng.pick(pool.last)} ${rng.pick(pool.last)}`.split(" ").filter((x, i, a) => a.indexOf(x) === i).join(" ");
+  return { first, last };
+}
+
+/** Renomeia pilotos com nome repetido (saves antigos). Mantém o piloto da equipe do jogador e os mais antigos. */
+export function fixDuplicateNames(w: World, rng: RNG) {
+  const seen = new Map<string, string>();
+  const list = Object.values(w.drivers).sort((a, b) => {
+    const pa = a.teamId === w.player.teamId ? 0 : 1;
+    const pb = b.teamId === w.player.teamId ? 0 : 1;
+    return pa - pb || Number(a.id.replace(/\D/g, "")) - Number(b.id.replace(/\D/g, ""));
+  });
+  let n = 0;
+  for (const d of list) {
+    const key = d.first + "|" + d.last;
+    if (!seen.has(key)) {
+      seen.set(key, d.id);
+      continue;
+    }
+    if (d.legend) continue;
+    const pool = NAMES[d.nat] || NAMES.BRA;
+    const nm = uniqueName(rng, w.drivers, pool, d.id);
+    d.first = nm.first;
+    d.last = nm.last;
+    seen.set(nm.first + "|" + nm.last, d.id);
+    n++;
+  }
+  return n;
+}
+
+/** Equipes por categoria de endurance (o grid da prova soma as classes que dividem a pista). */
+export const ENDURANCE_GRID = 24;
+
+/** Equipe da IA nova para uma categoria (nome e sigla sem repetir na mesma categoria). */
+export function makeAITeam(w: World, rng: RNG, tier: number, usedNames: Set<string>): Team {
+  const name = teamName(rng, usedNames);
+  const cols = rng.shuffle(PALETTE.slice()).slice(0, 3);
+  const strength = clamp(Math.round(rng.gauss(50, 11)), 25, 78);
+  const shorts = new Set(Object.values(w.teams || {}).filter((t) => t.tier === tier).map((t) => t.short));
+  let short = shortOf(name);
+  if (shorts.has(short)) {
+    const letters = name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/[^A-Z]/g, "");
+    for (let i = 1; i < letters.length - 1 && shorts.has(short); i++) short = letters[0] + letters[i] + letters[letters.length - 1];
+  }
+  return {
+    id: nid(w, "t"),
+    name,
+    short,
+    nat: rng.pick(NAT_POOL[natTier(tier)]),
+    colors: { primary: cols[0], secondary: cols[1], accent: cols[2] },
+    logo: { shape: rng.pick(SHAPES), seed: rng.int(1, 2 ** 30), mono: short },
+    tier,
+    driverIds: [],
+    parts: basePartsFor(rng, strength),
+    reliability: rng.int(62, 86),
+    reputation: clamp(Math.round(100 - eqTier(tier) * 8.5 + (strength - 50) * 0.5 + rng.gauss(0, 5)), 3, 95),
+    isPlayer: false,
+    season: { points: 0, wins: 0, podiums: 0 },
+    history: [],
+  };
+}
+
+/** Completa as categorias de endurance até ENDURANCE_GRID equipes (saves antigos). */
+export function fillEnduranceGrids(w: World, rng: RNG) {
+  const used = new Set(Object.values(w.teams).map((t) => t.name));
+  let added = 0;
+  for (const c of CATEGORIES) {
+    if (c.family !== "endurance") continue;
+    const have = Object.values(w.teams).filter((t) => t.tier === c.tier).length;
+    for (let i = have; i < ENDURANCE_GRID; i++) {
+      const t = makeAITeam(w, rng, c.tier, used);
+      w.teams[t.id] = t;
+      for (let k = 0; k < seatsFor(c.tier); k++) {
+        const d = makeDriver(w, rng, c.tier);
+        d.teamId = t.id;
+        d.contract = makeAIContract(rng, d, c.tier, w.year);
+        t.driverIds.push(d.id);
+        w.drivers[d.id] = d;
+      }
+      added++;
+    }
+  }
+  return added;
 }

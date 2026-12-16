@@ -942,7 +942,7 @@ export function stepLap(world: World, st: RaceState): RaceState {
       if (!aheadPitted) {
         const mates = me.teamId === ahead.teamId;
         const rel = mates ? relationOf(world, me.driverId, ahead.driverId) : 60;
-        const contactP = 0.007 * (me.mode === "atacar" ? 1.6 : 1) * (1 + w) * (lapNo === 1 ? 2 : 1) * (mates && rel < 35 ? 3 : 1);
+        const contactP = 0.007 * (me.mode === "atacar" ? 1.6 : 1) * (1 + w) * (lapNo === 1 ? 2 : 1) * (mates && rel < 35 ? 3 : 1) * (dm.traits.includes("Encrenqueiro") || da.traits.includes("Encrenqueiro") ? 1.5 : 1);
         if (rng.chance(contactP)) {
           const loss = rng.range(2, 6);
           ahead.total += loss;

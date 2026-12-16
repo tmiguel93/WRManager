@@ -21,7 +21,7 @@ export const CATEGORIES: Category[] = [
   { tier: 17, name: "GT4 Sul-Americano", short: "GT4 Sul-Am", driverLevel: [48, 66], budgetScale: 2.6, laps: [0, 0], family: "endurance", car: "gt", classFactor: 1.26, hours: 6, minutes1x: 60, companions: [18] },
   { tier: 18, name: "Copa Turismo Sul-Americana", short: "Turismo Sul-Am", driverLevel: [44, 62], budgetScale: 1.8, laps: [0, 0], family: "endurance", car: "touring", classFactor: 1.3, hours: 4, minutes1x: 45, companions: [19] },
   { tier: 19, name: "Turismo Nacional", short: "Turismo Nac.", driverLevel: [40, 58], budgetScale: 1.4, laps: [0, 0], family: "endurance", car: "touring", classFactor: 1.32, hours: 4, minutes1x: 45, companions: [20, 18] },
-  { tier: 20, name: "Turismo Regional", short: "Turismo Reg.", driverLevel: [34, 54], budgetScale: 1, laps: [0, 0], family: "endurance", car: "touring", classFactor: 1.34, hours: 4, minutes1x: 45, companions: [19] },
+  { tier: 20, name: "Turismo Regional", short: "Turismo Reg.", driverLevel: [34, 54], budgetScale: 1, laps: [0, 0], family: "endurance", car: "touring", classFactor: 1.34, hours: 4, minutes1x: 45, companions: [19, 18] },
 ];
 export const cat = (tier: number) => CATEGORIES[tier - 1];
 export const isEndurance = (tier: number) => tier > 10;
@@ -133,6 +133,8 @@ export const TRAITS: Record<string, string> = {
   "Cabeça Fria": "Raramente erra sob pressão.",
   "Engenheiro de Pista": "Acelera o desenvolvimento do carro.",
   "Queridinho da Mídia": "Aumenta o valor dos patrocínios.",
+  Superstar: "Celebridade: atrai patrocinadores e deixa as ofertas até 25% maiores, mas pede salário alto e às vezes cai na noitada (moral, multas e faltas em eventos).",
+  Encrenqueiro: "Pavio curto: briga com companheiro, imprensa e comissários. Mais toques na pista e multas de vez em quando.",
 };
 
 export const FACILITIES: Record<FacilityKey, { name: string; effect: string }> = {
@@ -224,7 +226,7 @@ export const NAT_POOL: Record<"elite" | "mid" | "base", string[]> = {
 
 export const TEAM_WORDS = {
   prefix: ["Equipe", "Scuderia", "Racing", "Motorsport", "Team", "Corse", "Squadra", "Escuderia", "Garage", "Works"],
-  core: ["Aurora", "Vértice", "Trovão", "Cobalto", "Falcão", "Kraken", "Meridian", "Onda", "Ferro", "Brasa", "Lince", "Atlas", "Nebulosa", "Ciclone", "Granito", "Tucano", "Carcará", "Jaguar Azul", "Sertão", "Litoral", "Serra", "Pampa", "Cerrado", "Vulcano", "Orion", "Polaris", "Sigma", "Delta", "Ômega", "Fênix", "Hélice", "Torque", "Pistão", "Apex", "Vácuo", "Zênite", "Corsário", "Eclipse", "Hidra", "Mustang", "Rotor", "Volt", "Nitro", "Baía", "Capivara", "Arara", "Ipê", "Quasar", "Tempestade", "Bigorna"],
+  core: ["Aurora", "Vértice", "Trovão", "Cobalto", "Falcão", "Kraken", "Meridian", "Onda", "Ferro", "Brasa", "Lince", "Atlas", "Nebulosa", "Ciclone", "Granito", "Tucano", "Carcará", "Jaguar Azul", "Sertão", "Litoral", "Serra", "Pampa", "Cerrado", "Vulcano", "Orion", "Polaris", "Sigma", "Delta", "Ômega", "Fênix", "Hélice", "Torque", "Pistão", "Apex", "Vácuo", "Zênite", "Corsário", "Eclipse", "Hidra", "Mustang", "Rotor", "Volt", "Nitro", "Baía", "Capivara", "Arara", "Ipê", "Quasar", "Tempestade", "Bigorna", "Jacaré", "Sabiá", "Gavião", "Tamanduá", "Onça", "Boitatá", "Saci", "Curupira", "Iara", "Jaguatirica", "Maritaca", "Quero-Quero", "Seriema", "Urutau", "Paineira", "Jequitibá", "Aroeira", "Mandacaru", "Caatinga", "Pantanal", "Mantiqueira", "Borborema", "Xingu", "Tapajós", "Araguaia", "Paraná", "Iguaçu", "Vento Sul", "Minuano", "Garoa", "Relâmpago", "Cometa", "Asteroide", "Meteoro", "Titã", "Netuno", "Saturno", "Andrômeda", "Centauro", "Pegasus", "Lyra", "Vega", "Rigel", "Sirius", "Antares", "Altair"],
 };
 
 export const PALETTE = [
@@ -357,4 +359,14 @@ export const SPONSOR_DEF: [string, string, number][] = [
   ["Fintech Orion", "Banco", 62], ["Luxe Couture", "Moda", 78], ["Solaris Energia", "Energia", 68],
   ["Imobiliária Baía", "Imóveis", 25], ["Óticas Zênite", "Varejo", 26], ["Grupo Sertão Agro", "Agronegócio", 48],
   ["Streamly", "Streaming", 72], ["Pizzaria Pistão", "Alimentos", 12], ["Academia Torque", "Fitness", 15],
+  ["Borracharia Ligeiro", "Automotivo", 8], ["Sorveteria Polar", "Alimentos", 10], ["Gráfica Ponteiro", "Serviços", 11],
+  ["Posto Avenida", "Combustível", 14], ["Rede Hortifruti Verde", "Varejo", 16], ["Escola de Idiomas Ponte", "Educação", 17],
+  ["Clínica Sorriso Pleno", "Saúde", 19], ["Barbearia Navalha", "Serviços", 9], ["Transportes Carcará", "Logística", 23],
+  ["Loja de Tintas Arco-Íris", "Construção", 21], ["Cooperativa Vale Verde", "Agronegócio", 27], ["Pet Shop Focinho", "Varejo", 13],
+  ["Energia dos Ventos", "Energia", 36], ["Faculdade Horizonte", "Educação", 31], ["Concessionária Rota", "Automotivo", 34],
+  ["Isotônico Hydra", "Bebidas", 44], ["Chocolates Montanha", "Alimentos", 41], ["Plano de Saúde Vida+", "Saúde", 46],
+  ["Bike & Cia", "Esportes", 24], ["Material Esportivo Raia", "Esportes", 39], ["App de Entregas Já", "Tecnologia", 49],
+  ["Seguradora Escudo", "Seguros", 53], ["Telefonia Pulsar", "Telecom", 57], ["Cimento Rocha Forte", "Construção", 43],
+  ["Banco Cooperado Sul", "Banco", 47], ["Linhas Aéreas Condor", "Aviação", 66], ["Relógios Meridian", "Relógios", 74],
+  ["Petro Austral", "Combustível", 82], ["Holding Atlântida", "Investimentos", 88], ["Montadora Vértice", "Automotivo", 92],
 ];

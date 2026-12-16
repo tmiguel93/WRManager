@@ -698,3 +698,14 @@ button[data-tip], .thsort { cursor: pointer; }
 .cls.mine { border-color: var(--team); color: var(--paper); }
 @media (prefers-reduced-motion: reduce) { .tiplayer, .cashpop { animation: none; } .tick-delta { animation: none; opacity: 0; } }
 .qgrid td:nth-child(2) { white-space: nowrap; }
+
+/* patrocínio: pedido por porcentagem */
+.askrow { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding-top: 8px; border-top: 1px solid var(--line); }
+.askrow label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; min-width: 200px; }
+.askrow input[type="range"] { width: 200px; accent-color: var(--team); }
+.askinfo { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.chance { font-family: var(--num); font-size: 12px; }
+.chance.good { color: #5ad48a; }
+.chance.warn { color: #f2c230; }
+.chance.bad { color: #ff7b7b; }
+.offer .bad { color: #ff7b7b; }
