@@ -7,6 +7,8 @@ import type { Driver } from "@/game/types";
 import { useGame } from "./ctx";
 import { DriverCard } from "./DriverCard";
 import { Modal, Money, Seg } from "./ui";
+import { MAX_PAY_RESERVES, payFee, payReserves, signPayDriver } from "@/game/paydrivers";
+import { seatsFor } from "@/game/data";
 
 function Slider({ label, value, min, max, step, onChange, hint }: { label: string; value: number; min: number; max: number; step: number; onChange: (v: number) => void; hint?: string }) {
   return (
@@ -94,6 +96,7 @@ export default function Negotiation({ driver, onClose }: { driver: Driver; onClo
           </div>
         </div>
         <div style={{ flex: 1, minWidth: 300 }}>
+          {(d.wealth ?? 0) > 0 && !d.teamId && <PayDriverPanel d={d} onDone={onClose} />}
           {blocked && <div className="notice" style={{ marginBottom: 12 }}>{blocked}</div>}
           <Slider label="Salário por temporada" value={offer.salary} min={Math.round(demand * 0.4)} max={Math.round(demand * 2.2)} step={step} onChange={set("salary")} />
           <Slider label="Luvas (pagas na assinatura)" value={offer.signingBonus} min={0} max={Math.round(demand * 2)} step={step} onChange={set("signingBonus")} hint="Pesa bastante na decisão e sai do caixa na hora." />
@@ -166,5 +169,36 @@ export default function Negotiation({ driver, onClose }: { driver: Driver; onClo
         </div>
       </div>
     </Modal>
+  );
+}
+
+/** Piloto pagante: contrata direto, sem salário. Ele paga por corrida disputada. */
+function PayDriverPanel({ d, onDone }: { d: Driver; onDone: () => void }) {
+  const { world, act, toast } = useGame();
+  const team = playerTeam(world);
+  const fee = payFee(d, team.tier);
+  const left = world.calendar.filter((e) => !e.done).length || world.calendar.length;
+  const seatFree = team.driverIds.length < seatsFor(team.tier);
+  const resFull = payReserves(world, team).length >= MAX_PAY_RESERVES;
+  const sign = (role: "titular" | "reserva") => {
+    const err = act((w) => signPayDriver(w, w.drivers[d.id], w.teams[team.id], role));
+    toast(err || `${d.last} assinou como ${role === "titular" ? "titular" : "reserva"} pagante.`, err ? "bad" : "good");
+    if (!err) onDone();
+  };
+  return (
+    <div className="panel paypanel">
+      <b>Piloto pagante</b>
+      <p className="muted" style={{ margin: "4px 0 8px", fontSize: 14 }}>
+        Não recebe salário: paga <b className="num">{money(fee)}</b> à equipe por corrida que disputar (cerca de {money(fee * left)} nas {left} corridas restantes). O valor cresce conforme a categoria sobe.
+      </p>
+      <div className="row wrap" style={{ gap: 8 }}>
+        <span data-tip={seatFree ? undefined : "Sem vaga de titular agora."}>
+          <button className="btn primary" disabled={!seatFree} onClick={() => sign("titular")}>Contratar como titular</button>
+        </span>
+        <span data-tip={resFull ? `Limite de ${MAX_PAY_RESERVES} reservas pagantes.` : "Fica no banco. Antes de cada corrida você decide se ele entra no lugar de um titular (nunca do 1º piloto)."}>
+          <button className="btn" disabled={resFull} onClick={() => sign("reserva")}>Contratar como reserva pagante</button>
+        </span>
+      </div>
+    </div>
   );
 }

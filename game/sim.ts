@@ -358,6 +358,7 @@ export function startRace(
     };
   });
 
+  applyRaceMods(world, cars);
   const st: RaceState = {
     eventIndex,
     trackId: track.id,
@@ -710,7 +711,7 @@ export function flagNow(st: RaceState, lap = st.lap): Flag {
 /** Tempo parado num pit de pneus (s), pela categoria e pelo time de box. */
 function stationaryTime(st: RaceState, c: CarState, world: World, rng: RNG) {
   let s = st.stationary ?? 3;
-  if (c.player) s -= world.player.facilities.pitCrew.level * 0.22;
+  if (c.player) s -= world.player.facilities.pitCrew.level * 0.22 - (world.player.raceMods?.pit ?? 0);
   else s -= (world.teams[c.teamId].reputation / 100) * 0.5;
   s += Math.abs(rng.gauss(0, 0.25));
   return Math.max(1.9, s);
@@ -1122,6 +1123,7 @@ function startEndurance(
     });
   });
   const c0 = cat(tier);
+  applyRaceMods(world, cars);
   return {
     eventIndex,
     trackId: track.id,
@@ -1182,6 +1184,7 @@ function stepEndurance(world: World, st: RaceState): RaceState {
       t = c.base! * (1 + (60 - perf) * 0.0006) * gripFactor(c.tyre, w);
       t += (isSlick(c.tyre) ? COMPOUND[c.tyre].delta * 0.6 * (1 - w) : 0) + degTime(c.tyreAge, life) * (c.base! / 90) * (c.doubleStint ? 0.8 : 1);
       t += c.mode === "atacar" ? -0.32 : c.mode === "poupar" ? 0.42 : 0;
+      t -= c.paceBonus ?? 0;
       t += rng.gauss(0, 0.3 + (100 - d.skills.consistency) / 200 + fat * 0.4);
       // tráfego: carros mais lentos e mais rápidos na mesma pista
       t += rng.range(0, 0.9) * Math.min(1.6, fieldSize / 24);
@@ -1400,4 +1403,17 @@ function enduranceRows(world: World, st: RaceState): RaceResultRow[] {
   }
   // a classe do jogador primeiro
   return out.sort((a, b) => Number(b.cls === st.tier) - Number(a.cls === st.tier));
+}
+
+/** Efeitos de dilemas para esta corrida: ritmo e erros dos carros do jogador. */
+function applyRaceMods(world: World, cars: CarState[]) {
+  const m = world.player.raceMods;
+  if (!m) return;
+  for (const c of cars) {
+    if (!c.player) continue;
+    const pace = (m.pace?.[c.driverId] ?? 0) + (m.pace?.["*"] ?? 0);
+    const err = (m.err?.[c.driverId] ?? 1) * (m.err?.["*"] ?? 1);
+    if (pace) c.paceBonus = (c.paceBonus ?? 0) + pace;
+    if (err !== 1) c.errMul = (c.errMul ?? 1) * err;
+  }
 }

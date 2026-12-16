@@ -115,6 +115,7 @@ export function weeklyInjuries(w: World) {
 export function swapFromBench(w: World, benchId: string, outId: string): string | null {
   const t = w.teams[w.player.teamId];
   if (!(t.bench || []).includes(benchId) || !t.driverIds.includes(outId)) return "Troca inválida.";
+  if (w.drivers[benchId]?.contract?.payRole === "reserva") return "Reserva pagante entra só para uma corrida: escale no fim de semana.";
   const out = w.drivers[outId];
   if (out.contract?.reserveFor) {
     releaseReserve(w, t, out);

@@ -9,8 +9,9 @@ import { freeSponsorSlots } from "@/game/market";
 import { TitleCelebration } from "./Celebrate";
 import WeekRecap, { type Recap } from "./WeekRecap";
 import TipLayer from "./TipLayer";
+import { describeDilemma, resolveDilemma } from "@/game/dilemmas";
 import CashBox from "./CashBox";
-import { advanceWeek, answerFamily, answerPromotion, blockers, currentRace, nextRace, playerTeam, vote } from "@/game/season";
+import { advanceWeek, answerFamily, answerPromotion, blockers, currentRace, nextRace, playerTeam, rngFor, vote } from "@/game/season";
 import { isEndurance, seatsFor } from "@/game/data";
 import { useGame } from "./ctx";
 import { Modal, Money, onTeamColor, TeamLogo } from "./ui";
@@ -74,8 +75,8 @@ export default function Shell({ screen, setScreen, onLogout, onReset, registerGo
   const openRace = (idx: number | null) => {
     if (idx === null) return;
     const t = playerTeam(world);
-    if ((t.injured || []).length && t.driverIds.length < seatsFor(t.tier)) {
-      toast("Piloto lesionado sem substituto. Escale alguém na tela de Pilotos.", "bad");
+    if (t.driverIds.length < seatsFor(t.tier)) {
+      toast((t.injured || []).length ? "Piloto lesionado sem substituto. Escale alguém na tela de Pilotos." : "Falta piloto na escalação. Contrate no Mercado ou escale alguém do banco.", "bad");
       setScreen("pilotos");
       return;
     }
@@ -268,6 +269,8 @@ export default function Shell({ screen, setScreen, onLogout, onReset, registerGo
         </div>
       )}
 
+      {world.player.dilemma && !(world.week === VOTE_WEEK && !world.rules.voted) && racing === null && <DilemmaModal />}
+
       {world.week === VOTE_WEEK && !world.rules.voted && (
         <Modal label="Votação do regulamento">
           <h2>Votação do regulamento {world.year}</h2>
@@ -328,5 +331,36 @@ export default function Shell({ screen, setScreen, onLogout, onReset, registerGo
       <TipLayer />
       {racing !== null && <RaceWeekend eventIndex={racing} onClose={() => setRacing(null)} />}
     </div>
+  );
+}
+
+function DilemmaModal() {
+  const { world, act, toast } = useGame();
+  const pd = world.player.dilemma!;
+  const info = describeDilemma(world, pd);
+  if (!info) return null;
+  return (
+    <Modal label={info.title}>
+      <div className="dilemma">
+        <div className="dl-who">{info.who}</div>
+        <h2>{info.title}</h2>
+        <p>{info.text}</p>
+        <div className="stack" style={{ marginTop: 14 }}>
+          {info.options.map((o, i) => (
+            <button
+              key={o.label}
+              className="pathcard dl-opt"
+              onClick={() => {
+                const r = act((w) => resolveDilemma(w, i, rngFor(w, 700 + i)));
+                toast(r, "info");
+              }}
+            >
+              <div className="n">{o.label}</div>
+              <div className="muted" style={{ fontSize: 14 }}>{o.hint}</div>
+            </button>
+          ))}
+        </div>
+      </div>
+    </Modal>
   );
 }

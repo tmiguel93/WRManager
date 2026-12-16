@@ -46,11 +46,14 @@ export function makeDriver(
   const nat = opts.nat || rng.pick(NAT_POOL[natTier(tier)]);
   const pool = NAMES[nat] || NAMES.BRA;
   const age = opts.age ?? (opts.young ? rng.int(14, 17) : clamp(Math.round(rng.gauss(17 + (11 - eqTier(tier)) * 1.3 + (tier > 10 ? 3 : 0), 3.2)), 15, 38));
-  const level = opts.level ?? rng.range(c.driverLevel[0], c.driverLevel[1]);
+  // ~10% trazem patrocínio pessoal e pagam para correr; em geral são mais fracos que a média da categoria
+  const payer = !opts.young && rng.chance(0.1);
+  const [lv0, lv1] = c.driverLevel;
+  const level = opts.level != null ? (payer ? Math.min(opts.level, lv0 + (lv1 - lv0) * 0.45) : opts.level) : payer ? rng.range(lv0 - 3, lv0 + (lv1 - lv0) * 0.45) : rng.range(lv0, lv1);
   const skills = makeSkills(rng, level);
   const cur = ovr({ skills });
   // jovens têm mais potencial em aberto
-  const room = age <= 18 ? rng.range(8, 50) : age <= 22 ? rng.range(3, 28) : age <= 26 ? rng.range(0, 10) : rng.range(0, 3);
+  const room = (age <= 18 ? rng.range(8, 50) : age <= 22 ? rng.range(3, 28) : age <= 26 ? rng.range(0, 10) : rng.range(0, 3)) * (payer ? 0.4 : 1);
   const potential = clamp(Math.round(cur + room), cur, 97);
   let number = rng.int(2, 99);
   if (opts.usedNumbers) {
@@ -86,6 +89,8 @@ export function makeDriver(
     stats: { races: 0, wins: 0, podiums: 0, points: 0, titles: 0, poles: 0, wetWins: 0 },
     season: { points: 0, wins: 0, podiums: 0, best: 0 },
     discipline: opts.discipline ?? rollDiscipline(rng, tier),
+    // ~10% trazem patrocínio pessoal e pagam para correr
+    wealth: payer && !traits.includes("Superstar") ? Math.round(rng.range(0.6, 1.6) * 100) / 100 : 0,
   };
 }
 

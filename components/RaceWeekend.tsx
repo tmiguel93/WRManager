@@ -2,7 +2,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { cat, isEndurance, weekLabel } from "@/game/data";
 import { pressTalk } from "@/game/season";
-import { lapsFor } from "@/game/generate";
+import { lapsFor, ovr } from "@/game/generate";
+import { payReserves, swapInPayDriver, undoPaySwap } from "@/game/paydrivers";
 import { money } from "@/game/market";
 import { applyRace, playerTeam } from "@/game/season";
 import { radioTalk, bestCompound, classPos, COMPOUND, FLAG_LABEL, flagNow, forecast, fmtLap, gripFactor, isNeutral, isSlick, nextDriver, qualify, raceClock, relationOf, simulateWhole, startRace, stepLap, teamOrder, teamOrderBlock, trackState, tyreLife, type CarState, type Compound, type Flag, type RaceState, type TeamOrder } from "@/game/sim";
@@ -428,6 +429,7 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
 
           {stage === "briefing" && (
             <section className="orders">
+              <LineupCard eventIndex={eventIndex} />
               <div className="order-card">
                 <h3>Classificação</h3>
                 <p className="muted" style={{ fontSize: 14 }}>{endu ? "O piloto mais rápido da tripulação faz a volta. Ataque rende décimos, mas aumenta a chance de errar." : "Ataque rende décimos, mas aumenta a chance de errar a volta rápida."}</p>
@@ -898,6 +900,56 @@ function QualiReport({ world, quali, endu }: { world: World; quali: { driverId: 
           </div>
         );
       })}
+    </div>
+  );
+}
+
+/** Antes da classificação: reserva pagante pode entrar no lugar de um titular (menos o 1º piloto). */
+function LineupCard({ eventIndex }: { eventIndex: number }) {
+  const { world, act, toast } = useGame();
+  const team = world.teams[world.player.teamId];
+  const reserves = payReserves(world, team);
+  const sw = world.player.lineupSwap;
+  const notes = world.player.raceMods?.notes || [];
+  if (!reserves.length && !sw && !notes.length) return null;
+  const titulares = team.driverIds.map((id) => world.drivers[id]).filter(Boolean);
+  return (
+    <div className="order-card lineup">
+      {notes.length > 0 && (
+        <>
+          <h3>Vale para esta corrida</h3>
+          <ul className="notes">{notes.map((n) => <li key={n}>{n}</li>)}</ul>
+        </>
+      )}
+      {(reserves.length > 0 || sw) && (
+        <>
+          <h3>Escalação</h3>
+          {sw ? (
+            <div className="row between wrap" style={{ gap: 8 }}>
+              <span><b>{world.drivers[sw.in]?.last}</b> (pagante) corre no lugar de <b>{world.drivers[sw.out]?.last}</b>. Entram {money(world.drivers[sw.in]?.contract?.pays ?? 0)} no caixa.</span>
+              <button className="btn small ghost" onClick={() => { act((w) => undoPaySwap(w)); toast("Escalação original de volta.", "info"); }}>Desfazer</button>
+            </div>
+          ) : (
+            reserves.map((r) => (
+              <div key={r.id} className="stack" style={{ gap: 6, marginTop: 6 }}>
+                <span>{r.first} <b>{r.last}</b> <span className="dim">· geral {ovr(r)} · paga {money(r.contract?.pays ?? 0)} se correr</span></span>
+                <div className="row wrap" style={{ gap: 6 }}>
+                  {titulares.map((t) => {
+                    const lock = t.contract?.status === "num1" ? "1º piloto: não pode sair" : t.contract?.payRole === "titular" ? "Pagante titular: vaga garantida" : null;
+                    return (
+                      <span key={t.id} data-tip={lock ?? `${t.last} fica de fora só nesta corrida, sem perder moral.`}>
+                        <button className="btn small" disabled={!!lock} onClick={() => { const err = act((w) => swapInPayDriver(w, r.id, t.id, eventIndex)); toast(err || `${r.last} entra no lugar de ${t.last} nesta corrida.`, err ? "bad" : "good"); }}>
+                          No lugar de {t.last}
+                        </button>
+                      </span>
+                    );
+                  })}
+                </div>
+              </div>
+            ))
+          )}
+        </>
+      )}
     </div>
   );
 }

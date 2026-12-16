@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
-import { acceptSponsor, freeSponsorSlots, money, negotiateSponsor, objectiveText, sponsorAskChance, sponsorSlots, takeSponsorCounter } from "@/game/market";
-import type { SponsorOffer } from "@/game/types";
+import { acceptSponsor, breakSponsorDeal, sponsorBreakFee, freeSponsorSlots, money, negotiateSponsor, objectiveText, sponsorAskChance, sponsorSlots, takeSponsorCounter } from "@/game/market";
+import type { SponsorDeal, SponsorOffer } from "@/game/types";
 import { playerTeam, rngFor } from "@/game/season";
 import { useGame } from "../ctx";
 import { CarSprite } from "../CarSprite";
@@ -109,19 +109,7 @@ export default function Sponsors() {
             <h3>Contratos ativos</h3>
             {p.sponsors.length === 0 && <p className="muted">Nenhum patrocinador ainda.</p>}
             <div className="stack">
-              {p.sponsors.map((d) => {
-                const s = world.sponsors.find((x) => x.id === d.sponsorId)!;
-                return (
-                  <div key={d.sponsorId} className="row" style={{ alignItems: "flex-start" }}>
-                    <SponsorLogo s={s} size={40} />
-                    <div style={{ fontSize: 14, flex: 1 }}>
-                      <div className="row between"><b>{s.name}</b><span className="num">{money(d.base)}</span></div>
-                      <div className="muted">{d.slot} · até {d.untilYear} · bônus já recebidos {money(d.earned)}</div>
-                      <div className="dim" style={{ fontSize: 13 }}>{d.objectives.map(objectiveText).join(" · ")}</div>
-                    </div>
-                  </div>
-                );
-              })}
+              {p.sponsors.map((d) => <ActiveDeal key={d.sponsorId} d={d} />)}
             </div>
           </section>
           <section className="panel" style={{ display: "grid", placeItems: "center", gap: 10 }}>
@@ -154,7 +142,7 @@ function OfferCard({ o, full }: { o: SponsorOffer; full: boolean }) {
           <div>
             <b>{s.name}</b> <span className="chip">{o.slot}</span> <span className={"chip " + (full ? "bad" : "good")}>{full ? "sem vaga livre" : "cabe numa vaga livre"}</span>
             <div className="muted" style={{ fontSize: 13 }}>
-              {s.industry} · contrato até {o.untilYear} · <span data-tip="Cada pedido recusado gasta paciência. Sem paciência, eles retiram a oferta.">paciência {"●".repeat(Math.max(0, o.patience))}</span> · <span className={(o.weeksLeft ?? 6) <= 2 ? "bad" : ""}>vence em {o.weeksLeft ?? 6} semana{(o.weeksLeft ?? 6) === 1 ? "" : "s"}</span>
+              {s.industry} · contrato até {o.untilYear} · <span data-tip="Se a equipe passar esse número de corridas seguidas sem cumprir nenhuma meta, o patrocinador pode romper.">tolera {o.tolerance ?? 5} corridas sem meta</span> · <span data-tip="Cada pedido recusado gasta paciência. Sem paciência, eles retiram a oferta.">paciência {"●".repeat(Math.max(0, o.patience))}</span> · <span className={(o.weeksLeft ?? 6) <= 2 ? "bad" : ""}>vence em {o.weeksLeft ?? 6} semana{(o.weeksLeft ?? 6) === 1 ? "" : "s"}</span>
               {o.asked ? <> · já subiu {o.asked}%</> : null}
             </div>
           </div>
@@ -187,6 +175,41 @@ function OfferCard({ o, full }: { o: SponsorOffer; full: boolean }) {
             Assinar
           </button>
         </span>
+      </div>
+    </div>
+  );
+}
+
+function ActiveDeal({ d }: { d: SponsorDeal }) {
+  const { world, act, toast } = useGame();
+  const [confirm, setConfirm] = useState(false);
+  const s = world.sponsors.find((x) => x.id === d.sponsorId)!;
+  const tol = d.tolerance ?? 5;
+  const miss = d.misses ?? 0;
+  const fee = sponsorBreakFee(d);
+  const state = miss === 0 ? "good" : miss >= tol - 1 ? "bad" : "warn";
+  return (
+    <div className="row deal" style={{ alignItems: "flex-start" }}>
+      <SponsorLogo s={s} size={40} />
+      <div style={{ fontSize: 14, flex: 1, minWidth: 0 }}>
+        <div className="row between"><b>{s.name}</b><span className="num">{money(d.base)}</span></div>
+        <div className="muted">{d.slot} · até {d.untilYear} · recebido {money((d.paid || 0) + (d.earned || 0))}</div>
+        <div className="dim" style={{ fontSize: 13 }}>{d.objectives.map(objectiveText).join(" · ")}</div>
+        <div className={"patience " + state} data-tip="Conta as corridas seguidas sem cumprir nenhuma meta. Cumprir uma meta zera a contagem.">
+          <span className="pips" aria-hidden="true">{Array.from({ length: tol }, (_, i) => <i key={i} className={i < miss ? "on" : ""} />)}</span>
+          {miss === 0 ? "Satisfeito com os resultados" : `${miss} de ${tol} corridas sem cumprir meta${miss >= tol ? ": pode romper a qualquer momento" : ""}`}
+        </div>
+        <div className="row" style={{ gap: 6, marginTop: 6 }}>
+          {!confirm ? (
+            <button className="btn small ghost" onClick={() => setConfirm(true)}>Romper contrato</button>
+          ) : (
+            <>
+              <span style={{ fontSize: 13 }}>Multa de <b className="num">{money(fee)}</b> (40% do que já foi liberado). Não dá para desfazer.</span>
+              <button className="btn small danger" onClick={() => { const r = act((w) => breakSponsorDeal(w, d.sponsorId)); toast(r.message, r.ok ? "info" : "bad"); setConfirm(false); }}>Confirmar rompimento</button>
+              <button className="btn small ghost" onClick={() => setConfirm(false)}>Cancelar</button>
+            </>
+          )}
+        </div>
       </div>
     </div>
   );

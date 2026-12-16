@@ -2,7 +2,7 @@ import { RNG, clamp } from "./rng";
 import { cat, CATEGORIES, eqTier, familyOf, isEndurance, seatsFor } from "./data";
 import { disciplineOf, makeAIContract, makeDriver, nid, offDiscipline, ovr, salaryNorm, supplierFits, supplierPrice } from "./generate";
 import { getMods } from "./mods";
-import type { Contract, Driver, SponsorObjective, SponsorOffer, SuppliedPart, Team, World } from "./types";
+import type { Contract, Driver, SponsorDeal, SponsorObjective, SponsorOffer, SuppliedPart, Team, World } from "./types";
 
 export function preferredTier(d: Driver, family: "formula" | "endurance" = "formula") {
   const o = ovr(d);
@@ -404,6 +404,9 @@ export function genSponsorOffers(world: World, rng: RNG, opts: { slot?: "princip
       untilYear: (world.week >= 47 ? world.year + 1 : world.year) + rng.int(0, 2),
       objectives,
       earned: 0,
+      paid: 0,
+      misses: 0,
+      tolerance: s.prestige >= 55 || principal ? 3 : 5,
       patience: rng.int(2, 3),
       weeksLeft: rng.int(6, 10),
     });
@@ -500,8 +503,8 @@ export function acceptSponsor(world: World, offerId: string) {
   const used = p.sponsors.filter((s) => s.slot === o.slot).length;
   if (used >= slots[o.slot]) return `Sem vaga de patrocinador ${o.slot}. Encerre um contrato ou melhore o setor Comercial.`;
   p.sponsorOffers = p.sponsorOffers.filter((x) => x.id !== offerId);
-  const { id: _id, patience: _p, ...deal } = o;
-  p.sponsors.push(deal);
+  const { id: _id, patience: _p, weeksLeft: _w, counterPct: _c, asked: _a, ...deal } = o;
+  p.sponsors.push({ ...deal, paid: 0, misses: 0, earned: 0 });
   const s = world.sponsors.find((x) => x.id === o.sponsorId)!;
   pushNews(world, `${s.name} é a nova patrocinadora ${o.slot === "principal" ? "principal" : "secundária"}`, "good", `${money(o.base)} por temporada até ${o.untilYear}.`);
   return null;
@@ -601,4 +604,22 @@ export function ensureFreePool(world: World, rng: RNG) {
     }
   }
   return added;
+}
+
+/** Multa para a equipe romper um patrocínio: 40% do que já foi liberado (parcelas e bônus), no mínimo 10% do valor anual. */
+export function sponsorBreakFee(deal: SponsorDeal) {
+  return Math.max(Math.round(0.4 * ((deal.paid || 0) + (deal.earned || 0))), Math.round(deal.base * 0.1));
+}
+
+/** A equipe rompe o contrato com o patrocinador, paga a multa e libera a vaga. */
+export function breakSponsorDeal(world: World, sponsorId: string) {
+  const p = world.player;
+  const deal = p.sponsors.find((s) => s.sponsorId === sponsorId);
+  if (!deal) return { ok: false, message: "Contrato não encontrado." };
+  const fee = sponsorBreakFee(deal);
+  const sp = world.sponsors.find((x) => x.id === sponsorId);
+  addFinance(world, `Multa por romper com ${sp?.name ?? "patrocinador"}`, -fee);
+  p.sponsors = p.sponsors.filter((s) => s !== deal);
+  pushNews(world, `Equipe rompe com ${sp?.name}`, "info", `A equipe pagou ${money(fee)} de multa (40% do que já tinha recebido) e a vaga ${deal.slot} ficou livre para negociar outro patrocínio.`);
+  return { ok: true, message: `Contrato rompido. Multa de ${money(fee)} paga; a vaga ${deal.slot} está livre.` };
 }

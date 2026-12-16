@@ -15,6 +15,8 @@ export interface Contract {
   status: "num1" | "num2" | "equal";
   reserveFor?: string; // substituto temporário de um piloto lesionado
   fromAcademy?: boolean; // volta para a Academy quando o titular se recuperar
+  pays?: number; // piloto pagante: quanto ele paga à equipe por corrida que disputa
+  payRole?: "titular" | "reserva"; // reserva pagante entra no lugar de um titular antes da corrida
 }
 
 export interface DriverStats {
@@ -55,6 +57,8 @@ export interface Driver {
   mood?: number; // tolerância na negociação atual
   legend?: string; // piloto real a que remete
   discipline?: Discipline; // especialidade (fórmula, endurance ou os dois)
+  wealth?: number; // piloto pagante: quanto dinheiro ele traz (fator; o valor cresce com a categoria)
+  lowMorale?: number; // semanas seguidas com moral abaixo de 20
 }
 
 export interface LogoSpec {
@@ -180,6 +184,9 @@ export interface SponsorDeal {
   untilYear: number;
   objectives: SponsorObjective[];
   earned: number;
+  paid?: number; // parcelas já recebidas
+  tolerance?: number; // corridas seguidas sem cumprir que o patrocinador aceita (3 ou 5)
+  misses?: number; // corridas seguidas sem cumprir
 }
 
 export interface SponsorOffer extends SponsorDeal {
@@ -280,7 +287,25 @@ export interface Celebration {
   year: number;
 }
 
+export interface RaceMods {
+  pit?: number; // segundos a mais (ou a menos) parado no box, carros do jogador
+  pace?: Record<string, number>; // segundos por volta ganhos (piloto ou "*" para todos)
+  err?: Record<string, number>; // multiplicador de erro (piloto ou "*")
+  notes?: string[]; // o que vale para a próxima corrida
+}
+
+export interface PendingDilemma {
+  id: string;
+  ctx: Record<string, string | number>;
+  week: number;
+  year: number;
+}
+
 export interface Player {
+  dilemma?: PendingDilemma; // decisão esperando resposta
+  dilemmaLog?: { id: string; year: number; week: number }[];
+  raceMods?: RaceMods; // efeitos de dilemas na próxima corrida
+  lineupSwap?: { out: string; in: string; event: number }; // reserva pagante escalado nesta corrida
   relations?: Record<string, number>; // relação entre pilotos da equipe (0–100), chave "idA|idB"
   teamId: string;
   manager: string;

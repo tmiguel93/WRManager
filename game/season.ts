@@ -5,9 +5,11 @@ import {
   cat, CHAMP_PRIZE, FACILITIES, isWindow, PALETTE, POINTS, RACE_PRIZE, RULE_POOL, SEASON_END_WEEK, SPONSOR_DEF, TRAITS, VOTE_WEEK,
 } from "./data";
 import { fillEnduranceGrids, fixDuplicateNames, makeCalendar, makeDriver, nid, offDiscipline, ovr, rollDiscipline, supplierFits, supplierRel, SKILLS } from "./generate";
-import { addFinance, aiFillSeats, ensureFreePool, expireSponsorOffers, freeSponsorSlots, genSponsorOffers, money, pushNews } from "./market";
+import { addFinance, aiFillSeats, ensureFreePool, expireSponsorOffers, freeSponsorSlots, genSponsorOffers, money, preferredTier, pushNews } from "./market";
 import { getMods } from "./mods";
 import { applyInjury, weeklyInjuries } from "./injury";
+import { undoPaySwap } from "./paydrivers";
+import { maybeDilemma, moraleWalkouts } from "./dilemmas";
 import { bumpRelation, carRating, driverNorm, raceRows, weightsFor, type RaceState } from "./sim";
 import type { DevProject, Driver, FacilityKey, InHousePart, PartKey, SuppliedPart, Team, World } from "./types";
 
@@ -46,9 +48,11 @@ export function blockers(w: World): string[] {
   if (w.player.promotionOffer) out.push("Responda ao convite de promoção de categoria.");
   if (w.player.familyOffer) out.push("Responda ao convite para mudar de modalidade.");
   if (w.week === VOTE_WEEK && !w.rules.voted) out.push("Vote no regulamento da temporada.");
+  if (w.player.dilemma) out.push("Há uma decisão esperando por você (dilema da semana).");
   // lesionado sem substituto: precisa escalar alguém antes de correr
   const seatsNow = seatsFor(t.tier);
   const inj = (t.injured || []).map((id) => w.drivers[id]).filter(Boolean);
+  if (t.driverIds.length < seatsNow && !inj.length && w.phase === "season" && w.week !== 5) out.push(`Falta ${seatsNow - t.driverIds.length} piloto na escalação: contrate no Mercado ou escale alguém do banco.`);
   if (t.driverIds.length < seatsNow && inj.length) out.push(`${inj.map((d) => d.last).join(" e ")} ${inj.length > 1 ? "estão lesionados" : "está lesionado"}: escale um substituto na tela de Pilotos (Academy ou reserva).`);
   if (w.week === 5) {
     const seats = seatsNow;
@@ -82,6 +86,8 @@ export function advanceWeek(w: World): string[] {
   weeklyInjuries(w);
   expireSponsorOffers(w);
   weeklyPersonality(w, rng);
+  moraleWalkouts(w, rng);
+  maybeDilemma(w, rng, { academyFree: p.academy.length < academyCapacity(w) });
 
   // desenvolvimento
   for (const dp of p.dev) {
@@ -160,6 +166,7 @@ function monthly(w: World, rng: RNG) {
   // receitas
   const spon = p.sponsors.reduce((a, s) => a + s.base / 13, 0);
   if (spon) addFinance(w, "Patrocínios (parcela)", spon);
+  for (const s of p.sponsors) s.paid = (s.paid || 0) + s.base / 13;
   // custos
   // lesionados e banco continuam recebendo
   const sal = [...team.driverIds, ...(team.injured || []), ...(team.bench || [])].reduce((a, id) => a + (w.drivers[id]?.contract?.salary || 0) / 13, 0);
@@ -439,6 +446,7 @@ export function applyRace(w: World, st: RaceState) {
         if (r.pos === 1 && c.winBonus) addFinance(w, `Bônus de vitória: ${m.last}`, -c.winBonus);
         if (r.pos >= 1 && r.pos <= 3 && c.podiumBonus) addFinance(w, `Bônus de pódio: ${m.last}`, -c.podiumBonus);
         if (r.points && c.pointsBonus) addFinance(w, `Bônus por pontos: ${m.last}`, -c.pointsBonus * r.points);
+        if (c.pays) addFinance(w, `Piloto pagante: ${m.last}`, c.pays);
       }
       // patrocínio
       for (const s of p.sponsors) {
@@ -465,6 +473,9 @@ export function applyRace(w: World, st: RaceState) {
           s.earned += o.bonus;
         }
   }
+  sponsorPatience(w, team, counted.filter((r) => r.teamId === team.id), finishedBoth, st.eventIndex, rngFor(w, 300 + st.eventIndex));
+  undoPaySwap(w); // o titular volta depois da corrida
+  w.player.raceMods = undefined; // efeitos de dilemas valem só para esta corrida
   const win = counted.find((r) => r.pos === 1) || counted[0];
   const wd = w.drivers[win.driverId];
   const track = w.tracks.find((t) => t.id === ev.trackId)!;
@@ -851,8 +862,30 @@ export function upgradeWorld(w: World) {
     changed = true;
   }
   if (fillEnduranceGrids(w, rngFor(w, 71)) > 0) changed = true;
+  // pilotos pagantes entre os agentes livres (saves antigos)
+  if (!Object.values(w.drivers).some((d) => d.wealth !== undefined)) {
+    const r = rngFor(w, 81);
+    // só entre os mais fracos da faixa de cada categoria
+    for (const d of Object.values(w.drivers)) {
+      const fam = familyOf(playerTeam(w).tier);
+      const c = cat(preferredTier(d, fam));
+      const weak = ovr(d) <= c.driverLevel[0] + (c.driverLevel[1] - c.driverLevel[0]) * 0.5;
+      d.wealth = !d.teamId && !d.academy && weak && !d.traits.includes("Superstar") && r.chance(0.16) ? Math.round(r.range(0.6, 1.6) * 100) / 100 : 0;
+    }
+    changed = true;
+  }
   if (ensureFreePool(w, rngFor(w, 77)) > 0) changed = true;
   if (fixDuplicateNames(w, rngFor(w, 91)) > 0) changed = true;
+  // contratos antigos ganham tolerância e o histórico de parcelas
+  for (const s of w.player.sponsors) {
+    if (s.tolerance == null) {
+      const sp = w.sponsors.find((x) => x.id === s.sponsorId);
+      s.tolerance = (sp?.prestige ?? 0) >= 55 || s.slot === "principal" ? 3 : 5;
+      s.misses = 0;
+      s.paid = s.paid ?? 0;
+      changed = true;
+    }
+  }
   // ofertas de patrocínio antigas ganham prazo (antes nunca venciam)
   for (const o of w.player.sponsorOffers) if (o.weeksLeft == null) { o.weeksLeft = 4; changed = true; }
   // empresas novas no mercado de patrocínio
@@ -910,6 +943,37 @@ function weeklyPersonality(w: World, rng: RNG) {
         addFinance(w, `Multa: conduta de ${d.last}`, -Math.round(scale * rng.range(3, 7)));
         pushNews(w, `Federação multa ${d.last}`, "bad", `${name} foi punido por conduta antidesportiva fora da pista. A equipe paga a multa.`);
       }
+    }
+  }
+}
+
+/** Patrocinador cobra resultado: corridas seguidas sem cumprir nenhuma meta podem romper o contrato. */
+function sponsorPatience(w: World, team: Team, mine: { pos: number }[], finishedBoth: number, eventIndex: number, rng: RNG) {
+  const p = w.player;
+  const best = Math.min(99, ...mine.filter((r) => r.pos >= 1).map((r) => r.pos));
+  const standing = teamStandings(w, team.tier).findIndex((t) => t.id === team.id) + 1;
+  const frac = (eventIndex + 1) / Math.max(1, w.calendar.length);
+  for (const s of p.sponsors.slice()) {
+    const sp = w.sponsors.find((x) => x.id === s.sponsorId)!;
+    const tol = s.tolerance ?? 5;
+    const met = s.objectives.some(
+      (o) =>
+        (o.kind === "win" && best === 1) ||
+        (o.kind === "podium" && best <= 3) ||
+        (o.kind === "finishBoth" && finishedBoth >= 2) ||
+        (o.kind === "champPos" && standing <= o.target + 1) ||
+        (o.kind === "points" && team.season.points >= o.target * frac * 0.8),
+    );
+    if (met) {
+      s.misses = 0;
+      continue;
+    }
+    s.misses = (s.misses || 0) + 1;
+    if (s.misses === tol - 1) {
+      pushNews(w, `${sp.name} cobra resultados`, "bad", `Já são ${s.misses} corridas sem cumprir as metas do contrato. Mais uma e o patrocinador pode romper.`);
+    } else if (s.misses >= tol && rng.chance(0.6)) {
+      p.sponsors = p.sponsors.filter((x) => x !== s);
+      pushNews(w, `${sp.name} rompe o patrocínio`, "bad", `Depois de ${s.misses} corridas seguidas sem cumprir as metas, o patrocinador encerrou o contrato. A vaga ${s.slot} ficou livre e novas ofertas devem aparecer.`);
     }
   }
 }

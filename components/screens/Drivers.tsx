@@ -93,6 +93,13 @@ export default function Drivers() {
           <b>No banco</b>
           {(team.bench || []).map((id) => {
             const d = world.drivers[id];
+            if (d.contract?.payRole === "reserva")
+              return (
+                <div key={id} className="row between wrap" style={{ marginTop: 6, gap: 6 }}>
+                  <span>{d.first} {d.last} <span className="chip payer">Reserva pagante</span> <span className="dim">· geral {ovr(d)} · paga {money(d.contract.pays ?? 0)} por corrida</span></span>
+                  <span className="dim" style={{ fontSize: 13 }}>Escale no fim de semana, antes da classificação</span>
+                </div>
+              );
             return (
               <div key={id} className="row between wrap" style={{ marginTop: 6, gap: 6 }}>
                 <span>{d.first} {d.last} <span className="dim">· recuperado, sem vaga · geral {ovr(d)}</span></span>

@@ -1,5 +1,7 @@
 "use client";
 import { disciplineOf, offDiscipline, ovr, SKILLS } from "@/game/generate";
+import { money } from "@/game/market";
+import { payFee } from "@/game/paydrivers";
 import { cat, DISCIPLINE_DESC, DISCIPLINE_LABEL, SKILL_SHORT, skillTip, TRAITS } from "@/game/data";
 import type { Driver, Team } from "@/game/types";
 
@@ -47,6 +49,7 @@ export function DriverCard({ d, team, showPotential = true, children, tier }: { 
         </div>
       )}
       <div className="foot">
+        {(d.wealth ?? 0) > 0 && <span className="chip payer" data-tip={`Piloto pagante: traz patrocínio pessoal e paga ${money(payFee(d, tier ?? team?.tier ?? 10))} por corrida que disputar nesta categoria.`}>Pagante</span>}
         <span className={"chip disc " + disciplineOf(d) + (offDiscipline(d, tier ?? team?.tier ?? 10) ? " off" : "")} data-tip={DISCIPLINE_DESC[disciplineOf(d)]}>{DISCIPLINE_LABEL[disciplineOf(d)]}</span>
         {d.traits.map((t) => (
           <span key={t} className="chip trait" data-tip={TRAITS[t]}>{t}</span>

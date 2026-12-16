@@ -4,13 +4,14 @@ import { cat, DISCIPLINE_DESC, DISCIPLINE_LABEL, familyOf, SKILL_LABEL, SKILL_SH
 import { disciplineOf, offDiscipline, ovr, SKILLS } from "@/game/generate";
 import { availability, driverDemand, money, preferredTier } from "@/game/market";
 import { playerTeam } from "@/game/season";
+import { payFee } from "@/game/paydrivers";
 import type { Driver, SkillKey } from "@/game/types";
 import { useGame } from "../ctx";
 import Negotiation, { potentialRange } from "../Negotiation";
 import { Nat, Seg, TeamLogo } from "../ui";
 
 type Situacao = "livres" | "contrato" | "todos";
-type Perfil = "todos" | "serve" | "formula" | "endurance" | "poli";
+type Perfil = "todos" | "serve" | "formula" | "endurance" | "poli" | "pagantes";
 type SortKey = "ovr" | "age" | "pot" | "ask" | "clause" | "name" | SkillKey;
 
 interface Filters {
@@ -70,8 +71,10 @@ export default function Market() {
     if (f.situacao === "livres") list = list.filter((d) => !d.teamId && !d.academy);
     if (f.situacao === "contrato") list = list.filter((d) => d.teamId);
     if (f.situacao !== "contrato") list = list.filter((d) => !d.academy || world.player.academy.includes(d.id));
-    if (f.onlyFit) list = list.filter((d) => availability(world, d, team).ok && Math.abs(preferredTier(d, fam) - team.tier) <= 3);
+    // pagante livre sempre aparece: dá para contratar como reserva mesmo sem vaga de titular
+    if (f.onlyFit) list = list.filter((d) => ((d.wealth ?? 0) > 0 && !d.teamId) || (availability(world, d, team).ok && Math.abs(preferredTier(d, fam) - team.tier) <= 3));
     if (f.perfil === "serve") list = list.filter((d) => !offDiscipline(d, team.tier));
+    else if (f.perfil === "pagantes") list = list.filter((d) => (d.wealth ?? 0) > 0);
     else if (f.perfil !== "todos") list = list.filter((d) => disciplineOf(d) === f.perfil);
     const ageMin = num(f.ageMin), ageMax = num(f.ageMax), ovrMin = num(f.ovrMin), potMin = num(f.potMin), askMax = num(f.askMax), clauseMax = num(f.clauseMax);
     if (ageMin !== null) list = list.filter((d) => d.age >= ageMin);
@@ -160,6 +163,7 @@ export default function Market() {
               { v: "formula", l: "Fórmula" },
               { v: "endurance", l: "Endurance" },
               { v: "poli", l: "Polivalente" },
+              { v: "pagantes", l: "Pagantes" },
             ]}
           />
         </div>
@@ -230,6 +234,7 @@ export default function Market() {
                     <td className="num" style={{ fontSize: 18 }}>{ovr(d)}</td>
                     <td>
                       <Nat code={d.nat} /> {d.first} <b>{d.last}</b>
+                      {(d.wealth ?? 0) > 0 && <span className="chip payer" style={{ marginLeft: 6 }} data-tip="Paga para correr: o valor entra a cada corrida que ele disputa.">Pagante · traz {money(payFee(d, team.tier))}/corrida</span>}
                       {d.traits.length > 0 && <div className="dim" style={{ fontSize: 12 }}>{d.traits.map((x) => <span key={x} data-tip={TRAITS[x]}>{x} </span>)}</div>}
                     </td>
                     <td><span className={"chip disc " + dis + (offDiscipline(d, team.tier) ? " off" : "")} data-tip={DISCIPLINE_DESC[dis]}>{DISCIPLINE_LABEL[dis]}</span></td>
@@ -240,7 +245,7 @@ export default function Market() {
                     <td className="r num">{money(driverDemand(world, d, team))}</td>
                     <td className="r num">{d.contract ? money(d.contract.releaseClause) : "—"}</td>
                     <td className="r">
-                      <span data-tip={av.ok ? undefined : av.reason}><button className="btn small" disabled={!av.ok} onClick={() => setSel(d)}>Negociar</button></span>
+                      <span data-tip={av.ok ? undefined : (d.wealth ?? 0) > 0 && !d.teamId ? "Como pagante dá para contratar mesmo assim (titular ou reserva)." : av.reason}><button className="btn small" disabled={!av.ok && !((d.wealth ?? 0) > 0 && !d.teamId)} onClick={() => setSel(d)}>Negociar</button></span>
                     </td>
                   </tr>
                 );

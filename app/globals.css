@@ -793,3 +793,29 @@ button[data-tip], .thsort { cursor: pointer; }
 }
 @keyframes sheetup { from { transform: translateY(16px); opacity: 0; } to { transform: none; opacity: 1; } }
 @media (max-width: 760px) and (prefers-reduced-motion: reduce) { .bsheet { animation: none; } }
+
+/* pilotos pagantes */
+.chip.payer { border-color: #7a6420; color: #ffe08a; background: rgba(242,194,48,.08); }
+.paypanel { margin-bottom: 14px; border-color: #7a6420; background: linear-gradient(135deg, rgba(242,194,48,.07), transparent 60%); }
+
+/* paciência do patrocinador */
+.patience { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 12.5px; }
+.patience .pips { display: inline-flex; gap: 3px; }
+.patience .pips i { width: 10px; height: 10px; border-radius: 2px; border: 1px solid var(--line); background: transparent; }
+.patience.good { color: #5ad48a; }
+.patience.warn { color: #f2c230; }
+.patience.warn .pips i.on { background: #f2c230; border-color: #f2c230; }
+.patience.bad { color: #ff7b7b; }
+.patience.bad .pips i.on { background: #ff7b7b; border-color: #ff7b7b; }
+.deal + .deal { padding-top: 10px; border-top: 1px solid var(--line); }
+
+/* dilemas */
+.dilemma .dl-who { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 8px; }
+.dilemma .dl-who::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--amber); }
+.dilemma h2 { margin: 4px 0 8px; }
+.dilemma p { color: var(--muted); max-width: 60ch; }
+.dl-opt { text-align: left; }
+
+/* escalação e efeitos da corrida */
+.lineup .notes { margin: 4px 0 10px; padding-left: 18px; font-size: 14px; color: var(--muted); }
+.lineup h3 + .row, .lineup h3 + .stack { margin-top: 4px; }
