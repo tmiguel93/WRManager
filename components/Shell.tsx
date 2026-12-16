@@ -7,6 +7,7 @@ import MoneyTicker from "./MoneyTicker";
 import { cat, isWindow, weekLabel, VOTE_WEEK } from "@/game/data";
 import { freeSponsorSlots } from "@/game/market";
 import { TitleCelebration } from "./Celebrate";
+import WeekRecap, { type Recap } from "./WeekRecap";
 import { advanceWeek, answerFamily, answerPromotion, blockers, currentRace, nextRace, playerTeam, vote } from "@/game/season";
 import { isEndurance, seatsFor } from "@/game/data";
 import { useGame } from "./ctx";
@@ -75,6 +76,7 @@ export default function Shell({ screen, setScreen, onLogout, onReset, registerGo
   const nr = nextRace(world);
   const window = isWindow(world.week);
   const phaseLabel = window ? "Janela de negociações" : world.phase === "season" ? "Temporada" : world.phase === "preseason" ? "Pré-temporada" : "Fim de temporada";
+  const [recap, setRecap] = useState<Recap | null>(null);
   const titles = (world.player.celebrations || []).filter((c) => c.kind === "driverTitle" || c.kind === "teamTitle");
   // patrocínios: ofertas que cabem numa vaga livre
   const freeSlots = freeSponsorSlots(world);
@@ -86,19 +88,37 @@ export default function Shell({ screen, setScreen, onLogout, onReset, registerGo
       return;
     }
     const res = act((w) => {
+      const before = { week: w.week, money: w.player.money, news: new Set(w.news.map((x) => x.id)) };
       let msgs: string[] = [];
       let n = 0;
+      let moved = 0;
       do {
+        const wk = w.week;
         msgs = advanceWeek(w);
+        if (w.week !== wk) moved++;
         n++;
         if (msgs.length) break;
         if (!untilEvent) break;
         if (blockers(w).length) break;
         if (n > 60) break;
       } while (true);
-      return { msgs, n };
+      const nr = nextRace(w);
+      const until = nr ? nr.week - w.week : 0;
+      const recap: Recap | null = moved
+        ? {
+            key: Date.now(),
+            weeks: moved,
+            from: weekLabel(before.week),
+            to: weekLabel(w.week),
+            money: Math.round((w.player.money - before.money) * 10) / 10,
+            items: w.news.filter((x) => !before.news.has(x.id)).map((x) => ({ title: x.title, tone: x.tone })),
+            next: nr ? (until <= 0 ? "Semana de corrida!" : `Próxima etapa em ${until} semana${until > 1 ? "s" : ""}: ${w.tracks.find((t) => t.id === nr.trackId)?.country}`) : undefined,
+          }
+        : null;
+      return { msgs, n, recap };
     });
-    if (res.msgs.length && res.n <= 1) toast(res.msgs[0], "bad");
+    if (res.recap) setRecap(res.recap);
+    if (res.msgs.length && res.n <= 1 && !res.recap) toast(res.msgs[0], "bad");
   }
 
   const style: any = {
@@ -141,7 +161,7 @@ export default function Shell({ screen, setScreen, onLogout, onReset, registerGo
       <div className="main-col">
         <header className="top">
           <div className="date">
-            {weekLabel(world.week)} {world.week >= 47 ? world.year : world.year}
+            <span key={world.week} className="datepulse">{weekLabel(world.week)}</span> {world.week >= 47 ? world.year : world.year}
             <small>Semana {world.week} · temporada {world.week >= 47 ? world.year + 1 : world.year}</small>
           </div>
           <span className={"phase " + (window ? "window" : world.phase === "season" ? "season" : "")}>{phaseLabel}</span>
@@ -237,6 +257,7 @@ export default function Shell({ screen, setScreen, onLogout, onReset, registerGo
         </Modal>
       )}
 
+      <WeekRecap recap={recap} onDone={() => setRecap(null)} />
       {racing !== null && <RaceWeekend eventIndex={racing} onClose={() => setRacing(null)} />}
     </div>
   );

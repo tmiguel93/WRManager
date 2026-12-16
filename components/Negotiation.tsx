@@ -114,8 +114,45 @@ export default function Negotiation({ driver, onClose }: { driver: Driver; onClo
             </div>
           </div>
           {result && result.result !== "accept" && (
-            <div className={result.result === "counter" ? "notice" : "error"} style={{ marginBottom: 12 }} role="status">
-              {result.message}
+            <div className={"negres " + result.result} role="status">
+              <div className="row between wrap" style={{ gap: 8 }}>
+                <b>{result.result === "counter" ? "Contraproposta" : result.result === "walkaway" ? "Ele encerrou as conversas" : "Proposta recusada"}</b>
+                <span className="negmeter" title="Quanto da expectativa dele a proposta cobre">
+                  <i style={{ width: `${Math.min(100, Math.round(result.score * 100))}%` }} />
+                  <span>{Math.round(result.score * 100)}% do que ele acha justo</span>
+                </span>
+              </div>
+              <p style={{ margin: "6px 0" }}>{result.message}</p>
+              {result.reasons && result.reasons.length > 0 && (
+                <ul className="negreasons">
+                  {result.reasons.map((r, i) => (
+                    <li key={i} className={r.tone}>
+                      <span aria-hidden="true">{r.tone === "good" ? "✓" : r.tone === "bad" ? "✗" : "·"}</span> {r.text}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {result.counters && result.counters.length > 0 && (
+                <div className="counters">
+                  {result.counters.map((c, i) => {
+                    const up = c.offer.signingBonus + (fromRival && d.contract ? d.contract.releaseClause : 0);
+                    const noCash = world.player.money < up;
+                    const num1Clash = otherNum1 && c.offer.status === "num1";
+                    return (
+                      <div key={i} className="counter">
+                        <b>{c.label}</b>
+                        <span className="dim" style={{ fontSize: 13 }}>{c.why}</span>
+                        <span className="dim" style={{ fontSize: 12 }}>
+                          {c.offer.years} {c.offer.years > 1 ? "anos" : "ano"} · salário {money(c.offer.salary)} · luvas {money(c.offer.signingBonus)} · {c.offer.status === "num1" ? "1º piloto" : c.offer.status === "num2" ? "2º piloto" : "igualdade"}
+                        </span>
+                        <button className="btn small primary" disabled={!!blocked || noCash || num1Clash} title={noCash ? "Caixa insuficiente para as luvas" : num1Clash ? "Sua equipe já tem um 1º piloto" : "Ele já topou: assina na hora"} onClick={() => { setOffer(c.offer); submit(c.offer); }}>
+                          Aceitar esta
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
           <div className="row between wrap">
@@ -123,11 +160,6 @@ export default function Negotiation({ driver, onClose }: { driver: Driver; onClo
               Sai do caixa agora: <Money v={-totalUpfront} />
             </div>
             <div className="row">
-              {result?.result === "counter" && result.counter && (
-                <button className="btn" disabled={!!blocked || (otherNum1 && result.counter.status === "num1")} title={otherNum1 && result.counter.status === "num1" ? "Sua equipe já tem um 1º piloto" : ""} onClick={() => { const o = { ...offer, ...result.counter }; setOffer(o); submit(o); }}>
-                  Aceitar contraproposta
-                </button>
-              )}
               <button className="btn primary" disabled={!!blocked} onClick={() => submit(offer)}>Enviar proposta</button>
             </div>
           </div>

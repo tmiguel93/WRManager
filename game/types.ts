@@ -45,6 +45,7 @@ export interface Driver {
   contract: Contract | null;
   academy: boolean;
   injury?: { weeksLeft: number; weeks: number; what: string };
+  counters?: (Contract & { years: number })[]; // contrapropostas que ele mesmo fez (valem até a próxima janela)
   retired?: boolean;
   stats: DriverStats;
   season: { points: number; wins: number; podiums: number; best: number };

@@ -49,11 +49,23 @@ export interface Offer extends Contract {
   years: number;
 }
 
+export interface OfferReason {
+  text: string;
+  tone: "good" | "bad" | "info";
+}
+export interface CounterOption {
+  label: string;
+  why: string;
+  offer: Offer;
+}
 export interface OfferResult {
   result: "accept" | "counter" | "reject" | "walkaway";
   message: string;
   score: number;
   counter?: Partial<Offer>;
+  counters?: CounterOption[];
+  reasons?: OfferReason[];
+  gap?: number; // quanto falta em valor anual (milhares)
 }
 
 function expected(team: Team) {
@@ -63,54 +75,148 @@ function expected(team: Team) {
   return { wins: 12 * 0.18 * x * x, podiums: 12 * 0.5 * x * x, points: 12 * 6 * x };
 }
 
-export function evaluateOffer(world: World, d: Driver, team: Team, offer: Offer, releasePaid = false): OfferResult {
+/** Anos de contrato que o piloto prefere, pela idade. */
+export function idealYearsFor(d: Driver) {
+  return d.age <= 23 ? 2 : d.age >= 33 ? 1 : 3;
+}
+
+/** Nota da proposta (≥ 1 = aceita) e o porquê, fator a fator. Não muda nada no mundo. */
+export function scoreOffer(world: World, d: Driver, team: Team, offer: Offer) {
   const mods = getMods(world);
   const demand = driverDemand(world, d, team);
   const exp = expected(team);
-  let value = offer.salary + (offer.signingBonus / Math.max(1, offer.years)) * 1.1 + offer.winBonus * exp.wins + offer.podiumBonus * exp.podiums + offer.pointsBonus * exp.points;
+  const reasons: OfferReason[] = [];
+  const luvasYear = (offer.signingBonus / Math.max(1, offer.years)) * 1.1;
+  const bonusYear = offer.winBonus * exp.wins + offer.podiumBonus * exp.podiums + offer.pointsBonus * exp.points;
+  let value = offer.salary + luvasYear + bonusYear;
   let need = demand;
-  const reasons: string[] = [];
+  const pct = Math.round((offer.salary / demand - 1) * 100);
+  reasons.push({ text: pct >= 0 ? `Salário ${pct}% acima do que ele pede` : `Salário ${-pct}% abaixo do que ele pede`, tone: pct >= -5 ? "good" : "bad" });
+  if (luvasYear > 0) reasons.push({ text: `Luvas valem ~${money(Math.round(luvasYear))} por ano para ele`, tone: "good" });
+  if (bonusYear > demand * 0.03) reasons.push({ text: `Bônus prováveis: ~${money(Math.round(bonusYear))} por ano`, tone: "good" });
   if (wantsNum1(d, team) && offer.status === "num2") {
     need *= 1.3;
-    reasons.push("quer ser primeiro piloto");
+    reasons.push({ text: "Quer ser primeiro piloto, não segundo", tone: "bad" });
+  } else if (wantsNum1(d, team) && offer.status === "equal") {
+    need *= 1.08;
+    reasons.push({ text: "Prefere status de primeiro piloto", tone: "bad" });
   }
-  if (offer.status === "num1") value *= 1.08;
-  const idealYears = d.age <= 23 ? 2 : d.age >= 33 ? 1 : 3;
-  if (Math.abs(offer.years - idealYears) >= 2) {
+  if (offer.status === "num1") {
+    value *= 1.08;
+    reasons.push({ text: "Status de primeiro piloto agrada", tone: "good" });
+  }
+  // duração: longe do ideal incomoda; no auge da carreira, contrato longo é segurança
+  const ideal = idealYearsFor(d);
+  if (Math.abs(offer.years - ideal) >= 2) {
     need *= 1.06;
-    reasons.push(idealYears === 1 ? "prefere contrato curto" : "prefere contrato mais longo");
+    reasons.push({ text: ideal === 1 ? "Prefere contrato curto (veterano)" : offer.years < ideal ? "Quer mais tempo de contrato" : "Acha o contrato longo demais", tone: "bad" });
+  }
+  const securityAge = d.age >= 25 && d.age <= 32;
+  if (securityAge && offer.years >= 3) {
+    value *= 1 + 0.03 * (offer.years - 2);
+    reasons.push({ text: `Contrato de ${offer.years} anos dá segurança`, tone: "good" });
   }
   if (offer.releaseClause < demand * 1.5) value *= 1.05;
   if (offer.releaseClause > demand * 6) {
     need *= 1.08;
-    reasons.push("acha a multa rescisória alta demais");
+    reasons.push({ text: "Multa rescisória alta demais", tone: "bad" });
   }
   const repFactor = 1 + (team.reputation - d.reputation) / 220;
-  const tierPull = 1 + (preferredTier(d, familyOf(team.tier)) - team.tier) * 0.04;
-  const moodF = (d.mood ?? 1);
+  if (repFactor < 0.93) reasons.push({ text: "Acha a equipe pequena para a reputação dele", tone: "bad" });
+  else if (repFactor > 1.07) reasons.push({ text: "Equipe de nome pesa a favor", tone: "good" });
+  const pt = preferredTier(d, familyOf(team.tier));
+  const tierPull = 1 + (pt - team.tier) * 0.04;
+  if (tierPull < 0.97) reasons.push({ text: `Sonha com categoria mais alta (${cat(pt).short})`, tone: "bad" });
+  const moodF = d.mood ?? 1;
+  if (moodF < 0.97) reasons.push({ text: "Já está impaciente com as tentativas", tone: "bad" });
   let score = (value / need) * repFactor * tierPull * (1 + mods.negotiation) * moodF;
   if (team.isPlayer) score *= 1 + (d.morale - 60) / 400;
   score = Math.round(score * 1000) / 1000;
-  void releasePaid;
+  return { score, reasons, value, need, demand, ideal };
+}
 
-  if (score >= 1) return { result: "accept", score, message: `${d.first} ${d.last} aceitou a proposta.` };
+/** Menor salário que faz o piloto aceitar, mantendo o resto da proposta. */
+function solveSalary(world: World, d: Driver, team: Team, base: Offer, target = 1.01) {
+  let lo = 0,
+    hi = Math.max(10, base.salary * 4 + scoreOffer(world, d, team, base).demand * 3);
+  if (scoreOffer(world, d, team, { ...base, salary: hi }).score < target) return null;
+  for (let i = 0; i < 30; i++) {
+    const mid = (lo + hi) / 2;
+    if (scoreOffer(world, d, team, { ...base, salary: mid }).score >= target) hi = mid;
+    else lo = mid;
+  }
+  return Math.ceil(hi);
+}
+
+function buildCounters(world: World, d: Driver, team: Team, offer: Offer): CounterOption[] {
+  const out: CounterOption[] = [];
+  const s0 = scoreOffer(world, d, team, offer);
+  // 1) só mais salário
+  const sal = solveSalary(world, d, team, offer);
+  if (sal != null) out.push({ label: "Mais salário", why: `Mantém tudo e pede ${money(sal)} por temporada.`, offer: { ...offer, salary: sal } });
+  // 2) salário menor, luvas maiores (dinheiro garantido na assinatura)
+  {
+    const salary = Math.round(Math.min(offer.salary, s0.demand) * 0.9);
+    const base = { ...offer, salary };
+    let lo = offer.signingBonus,
+      hi = offer.signingBonus + s0.demand * offer.years * 2;
+    if (scoreOffer(world, d, team, { ...base, signingBonus: hi }).score >= 1.01) {
+      for (let i = 0; i < 30; i++) {
+        const mid = (lo + hi) / 2;
+        if (scoreOffer(world, d, team, { ...base, signingBonus: mid }).score >= 1.01) hi = mid;
+        else lo = mid;
+      }
+      out.push({ label: "Salário menor, luvas maiores", why: `Aceita ${money(salary)} por ano se receber ${money(Math.ceil(hi))} de luvas na assinatura.`, offer: { ...base, signingBonus: Math.ceil(hi) } });
+    }
+  }
+  // 3) salário menor com contrato mais longo (segurança) — ou na duração que ele prefere
+  {
+    const years = d.age >= 33 ? s0.ideal : Math.min(4, Math.max(offer.years + 1, s0.ideal));
+    if (years !== offer.years) {
+      const sY = solveSalary(world, d, team, { ...offer, years });
+      if (sY != null && (sal == null || sY < sal * 0.995)) out.push({ label: years > offer.years ? "Contrato mais longo" : "Contrato mais curto", why: `${years} ${years > 1 ? "anos" : "ano"} de contrato e ${money(sY)} por temporada.`, offer: { ...offer, years, salary: sY } });
+    }
+  }
+  // 4) primeiro piloto
+  if (wantsNum1(d, team) && offer.status !== "num1" && !team.driverIds.some((id) => id !== d.id && world.drivers[id]?.contract?.status === "num1")) {
+    const sN = solveSalary(world, d, team, { ...offer, status: "num1" });
+    if (sN != null) out.push({ label: "Primeiro piloto", why: `Com status de 1º piloto, aceita ${money(sN)} por temporada.`, offer: { ...offer, status: "num1", salary: sN } });
+  }
+  // 5) multa menor
+  if (offer.releaseClause > s0.demand * 6) {
+    const rc = Math.round(s0.demand * 3);
+    const sR = solveSalary(world, d, team, { ...offer, releaseClause: rc });
+    if (sR != null) out.push({ label: "Multa menor", why: `Multa de ${money(rc)} e ${money(sR)} por temporada.`, offer: { ...offer, releaseClause: rc, salary: sR } });
+  }
+  return out.slice(0, 4);
+}
+
+export function evaluateOffer(world: World, d: Driver, team: Team, offer: Offer, releasePaid = false): OfferResult {
+  void releasePaid;
+  const { score, reasons, value, need } = scoreOffer(world, d, team, offer);
+  const gap = Math.max(0, Math.round(need / Math.max(0.01, score / (value / need)) - value));
+  if (score >= 1) return { result: "accept", score, reasons, message: `${d.first} ${d.last} aceitou a proposta.` };
   const left = (d.negotiationsLeft ?? 3) - 1;
-  if (left <= 0) return { result: "walkaway", score, message: `${d.first} ${d.last} encerrou as conversas com a equipe nesta janela.` };
-  if (score >= 0.86) {
-    const factor = 1 / score + 0.03;
-    const counter: Partial<Offer> = { salary: Math.round(offer.salary * factor) };
-    if (reasons.includes("quer ser primeiro piloto")) counter.status = "num1";
+  if (left <= 0) return { result: "walkaway", score, reasons, gap, message: `${d.first} ${d.last} encerrou as conversas com a equipe nesta janela.` };
+  const bad = reasons.filter((r) => r.tone === "bad").map((r) => r.text[0].toLowerCase() + r.text.slice(1));
+  if (score >= 0.8) {
+    const counters = buildCounters(world, d, team, offer);
     return {
       result: "counter",
       score,
-      counter,
-      message: `Contraproposta: salário de ${money(counter.salary!)}${counter.status ? " e status de primeiro piloto" : ""}.${reasons.length ? " Ele " + reasons.join(", ") + "." : ""}`,
+      reasons,
+      gap,
+      counters,
+      counter: counters[0]?.offer,
+      message: `Ainda não fechou${bad.length ? `: ${bad[0]}${bad.length > 1 ? " e mais" : ""}` : ", o valor total ficou um pouco abaixo"}. Ele mandou ${counters.length} contraproposta${counters.length > 1 ? "s" : ""}: aceitar uma delas fecha na hora.`,
     };
   }
   return {
     result: "reject",
     score,
-    message: `Proposta recusada. Ele espera algo perto de ${money(Math.round(demand * (need / demand)))} por ano em valor total.${reasons.length ? " Também " + reasons.join(", ") + "." : ""}`,
+    reasons,
+    gap,
+    message: `Ficou longe demais para ele fazer contraproposta. Para voltar a conversar, chegue perto de ${money(Math.round(value + gap))} por ano em valor total (salário + luvas diluídas + bônus) e resolva os pontos em vermelho.`,
   };
 }
 
@@ -134,15 +240,24 @@ export function pushNews(world: World, title: string, tone: "good" | "bad" | "in
 }
 
 export function negotiate(world: World, d: Driver, team: Team, offer: Offer): OfferResult {
-  const res = evaluateOffer(world, d, team, offer);
+  // contraproposta feita por ele é compromisso: aceitar exatamente uma delas fecha o contrato
+  const promised = (d.counters || []).some((c) => sameOffer(c, offer));
+  const res = promised ? { result: "accept" as const, score: 1, message: `${d.first} ${d.last} aceitou: era a proposta dele.` } : evaluateOffer(world, d, team, offer);
   if (res.result === "accept") {
+    d.counters = undefined;
     signDriver(world, d, team, offer);
   } else {
+    d.counters = res.result === "counter" ? res.counters?.map((c) => c.offer) : undefined;
     d.negotiationsLeft = (d.negotiationsLeft ?? 3) - 1;
     d.mood = Math.round(((d.mood ?? 1) * (res.result === "reject" ? 0.94 : 0.98)) * 1000) / 1000;
     if (res.result === "walkaway") d.negotiationsLeft = 0;
   }
   return res;
+}
+
+function sameOffer(a: Offer, b: Offer) {
+  const k: (keyof Offer)[] = ["salary", "years", "signingBonus", "winBonus", "podiumBonus", "pointsBonus", "releaseClause", "status"];
+  return k.every((x) => a[x] === b[x]);
 }
 
 export function canNegotiate(world: World, d: Driver, team: Team): string | null {

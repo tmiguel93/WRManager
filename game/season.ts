@@ -212,6 +212,7 @@ export function openWindow(w: World, rng: RNG) {
   for (const d of Object.values(w.drivers)) {
     d.negotiationsLeft = 3;
     d.mood = 1;
+    d.counters = undefined;
   }
   w.rules.proposals = rng.shuffle(RULE_POOL.slice()).slice(0, 3);
   w.rules.voted = undefined;
