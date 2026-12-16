@@ -28,6 +28,22 @@ export async function ensureSchema() {
         data JSONB NOT NULL,
         updated_at TIMESTAMPTZ DEFAULT now()
       )`;
+      // punições por trapaça: contagem, suspensão atual e histórico
+      await q`CREATE TABLE IF NOT EXISTS rm_strikes (
+        user_id INTEGER PRIMARY KEY REFERENCES rm_users(id) ON DELETE CASCADE,
+        strikes INTEGER NOT NULL DEFAULT 0,
+        locked_until TIMESTAMPTZ,
+        permanent BOOLEAN NOT NULL DEFAULT false,
+        reason TEXT,
+        updated_at TIMESTAMPTZ DEFAULT now()
+      )`;
+      await q`CREATE TABLE IF NOT EXISTS rm_incidents (
+        id SERIAL PRIMARY KEY,
+        user_id INTEGER REFERENCES rm_users(id) ON DELETE CASCADE,
+        at TIMESTAMPTZ DEFAULT now(),
+        kind TEXT NOT NULL,
+        details JSONB
+      )`;
     })().catch((e) => {
       schemaReady = null;
       throw e;

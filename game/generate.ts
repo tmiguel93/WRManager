@@ -471,8 +471,13 @@ export function uniqueName(rng: RNG, drivers: Record<string, Driver> | undefined
     first = rng.pick(pool.first);
     last = rng.pick(pool.last);
   }
-  // pool esgotado: sobrenome composto, ainda plausível
+  // pool do país esgotado: sobrenome composto e, se ainda repetir, sobrenome de qualquer país
   for (let t = 0; t < 60 && full.has(first + "|" + last); t++) last = `${rng.pick(pool.last)} ${rng.pick(pool.last)}`.split(" ").filter((x, i, a) => a.indexOf(x) === i).join(" ");
+  if (full.has(first + "|" + last)) {
+    const all = Object.values(NAMES).flatMap((p) => p.last);
+    for (let t = 0; t < 400 && full.has(first + "|" + last); t++) last = rng.pick(all);
+    for (let n = 2; full.has(first + "|" + last); n++) last = `${last.split(" ")[0]} ${rng.pick(all)}`;
+  }
   return { first, last };
 }
 

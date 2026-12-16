@@ -9,6 +9,7 @@ import { addFinance, aiFillSeats, ensureFreePool, expireSponsorOffers, freeSpons
 import { getMods } from "./mods";
 import { applyInjury, weeklyInjuries } from "./injury";
 import { undoPaySwap } from "./paydrivers";
+import { SAVE_VERSION } from "./audit";
 import { maybeDilemma, moraleWalkouts } from "./dilemmas";
 import { bumpRelation, carRating, driverNorm, raceRows, weightsFor, type RaceState } from "./sim";
 import type { DevProject, Driver, FacilityKey, InHousePart, PartKey, SuppliedPart, Team, World } from "./types";
@@ -770,6 +771,7 @@ export function hint(w: World) {
 export { TRAITS };
 
 export function initWorld(w: World) {
+  w.saveFormat = SAVE_VERSION;
   const rng = rngFor(w, 77);
   openWindow(w, rng);
   w.news = [];
@@ -876,6 +878,10 @@ export function upgradeWorld(w: World) {
   }
   if (ensureFreePool(w, rngFor(w, 77)) > 0) changed = true;
   if (fixDuplicateNames(w, rngFor(w, 91)) > 0) changed = true;
+  if (w.saveFormat !== SAVE_VERSION) {
+    w.saveFormat = SAVE_VERSION;
+    changed = true;
+  }
   // contratos antigos ganham tolerância e o histórico de parcelas
   for (const s of w.player.sponsors) {
     if (s.tolerance == null) {

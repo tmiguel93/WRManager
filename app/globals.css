@@ -819,3 +819,19 @@ button[data-tip], .thsort { cursor: pointer; }
 /* escalação e efeitos da corrida */
 .lineup .notes { margin: 4px 0 10px; padding-left: 18px; font-size: 14px; color: var(--muted); }
 .lineup h3 + .row, .lineup h3 + .stack { margin-top: 4px; }
+
+/* painel do administrador e suspensão */
+.admin { max-width: 1200px; margin: 0 auto; }
+.admin .good { color: #5ad48a; }
+.admin .warn { color: #f2c230; }
+.admin .bad { color: #ff7b7b; }
+.admin .vlist, .suspect ul { margin: 0; padding-left: 16px; }
+.suspect + .suspect { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.lockscreen { min-height: 100vh; display: grid; place-items: center; padding: 24px; background: repeating-linear-gradient(45deg, rgba(255,255,255,.02) 0 2px, transparent 2px 6px), #13171d; }
+.lockcard { max-width: 520px; width: 100%; padding: 28px; border: 1px solid #6b2b30; border-left: 5px solid #ff7b7b; border-radius: 12px; background: #1a1f27; }
+.lockcard h1 { font-size: 34px; margin: 4px 0 10px; }
+.lockcard .when { font-family: var(--num); font-size: 22px; color: var(--paper); }
+.lockcard .ladder { display: flex; gap: 4px; flex-wrap: wrap; margin: 14px 0; }
+.lockcard .ladder span { font-size: 12px; padding: 2px 8px; border-radius: 10px; border: 1px solid var(--line); color: var(--muted); }
+.lockcard .ladder span.on { border-color: #ff7b7b; color: #ffb3b7; }
+.lockcard .ladder span.now { background: #ff7b7b; color: #1a1f27; font-weight: 700; }

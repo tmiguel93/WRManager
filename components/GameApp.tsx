@@ -6,8 +6,10 @@ import { Ctx, type GameCtx } from "./ctx";
 import NewGame from "./NewGame";
 import Shell from "./Shell";
 import { upgradeWorld } from "@/game/season";
+import LockScreen, { type Lock } from "./LockScreen";
+import Guard from "./Guard";
 
-type Me = { uid: number; name: string; email: string } | null;
+type Me = { uid: number; name: string; email: string; isAdmin?: boolean } | null;
 
 export default function GameApp() {
   const router = useRouter();
@@ -20,6 +22,7 @@ export default function GameApp() {
   const worldRef = useRef<World | null>(null);
   const goRef = useRef<(s: string) => void>((s) => setScreen(s));
   const saveTimer = useRef<any>(null);
+  const [lock, setLock] = useState<Lock | null>(null);
 
   useEffect(() => {
     (async () => {
@@ -30,13 +33,16 @@ export default function GameApp() {
       }
       setMe(r.user);
       const s = await fetch("/api/save").then((r) => r.json()).catch(() => ({ save: null }));
-      let w: World | null = s.save;
-      if (!w) {
-        try {
-          const local = localStorage.getItem("rm-save-" + r.user.uid);
-          if (local) w = JSON.parse(local);
-        } catch {}
+      if (s?.lock?.locked) {
+        setLock(s.lock);
+        setLoading(false);
+        return;
       }
+      // o save oficial é o do servidor (o backup local antigo não vale mais)
+      try {
+        localStorage.removeItem("rm-save-" + r.user.uid);
+      } catch {}
+      const w: World | null = s.save;
       if (w) {
         upgradeWorld(w);
         worldRef.current = w;
@@ -52,10 +58,12 @@ export default function GameApp() {
     saveTimer.current = setTimeout(async () => {
       const body = JSON.stringify(w);
       try {
-        localStorage.setItem("rm-save-" + (me?.uid ?? 0), body);
-      } catch {}
-      try {
         const r = await fetch("/api/save", { method: "PUT", body, headers: { "Content-Type": "application/json" } });
+        if (r.status === 409 || r.status === 423) {
+          const j = await r.json().catch(() => null);
+          if (j?.lock) setLock(j.lock);
+          return;
+        }
         setSaveState(r.ok ? "salvo" : "erro");
       } catch {
         setSaveState("erro");
@@ -81,6 +89,12 @@ export default function GameApp() {
     persist(w);
     return out;
   }, [persist]);
+
+  const logout = async () => {
+    await fetch("/api/auth/logout", { method: "POST" });
+    router.replace("/");
+  };
+  if (lock?.locked) return <LockScreen lock={lock} onLogout={logout} />;
 
   if (loading || me === undefined) {
     return <div className="main"><p className="muted">Carregando o paddock…</p></div>;
@@ -112,13 +126,13 @@ export default function GameApp() {
         }}
         onReset={async () => {
           await fetch("/api/save", { method: "DELETE" });
-          try { localStorage.removeItem("rm-save-" + me?.uid); } catch {}
           worldRef.current = null;
           setWorld(null);
           setScreen("painel");
         }}
       />
       {toastMsg && <div className={"toast " + (toastMsg.tone || "")} role="status">{toastMsg.text}</div>}
+      {!me?.isAdmin && <Guard onLock={setLock} />}
     </Ctx.Provider>
   );
 }

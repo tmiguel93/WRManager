@@ -351,4 +351,5 @@ export interface World {
   champions: { year: number; tier: number; driver: string; team: string }[];
   phase: "preseason" | "season" | "offseason";
   idCounter: number;
+  saveFormat?: number; // formato do save (para a auditoria saber se as atualizações já foram aplicadas)
 }
