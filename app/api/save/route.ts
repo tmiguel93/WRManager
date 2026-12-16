@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { ensureSchema, sql } from "@/lib/db";
 import { getSession } from "@/lib/auth";
-import { getLock, isAdmin, lockBody, punish } from "@/lib/guard";
+import { getLock, isAdmin, lockBody, oneTimePardon, punish } from "@/lib/guard";
 import { auditSave, SAVE_VERSION } from "@/game/audit";
 import { upgradeWorld } from "@/game/season";
 import type { World } from "@/game/types";
@@ -13,6 +13,7 @@ export async function GET() {
   const s = await getSession();
   if (!s) return NextResponse.json({ error: "Sessão expirada. Entre de novo." }, { status: 401 });
   await ensureSchema();
+  await oneTimePardon(s.uid, s.email);
   const lock = await getLock(s.uid);
   if (lock.locked) return NextResponse.json(lockBody(lock), { status: 423 });
   const rows = (await sql()`SELECT data, updated_at FROM rm_saves WHERE user_id = ${s.uid}`) as any[];

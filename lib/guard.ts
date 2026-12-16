@@ -66,3 +66,19 @@ export async function pardon(uid: number) {
 export function lockBody(l: Lock) {
   return { error: "Conta suspensa.", lock: l };
 }
+
+/**
+ * Perdão único pedido pelo dono do jogo (configuração PARDON_ZERO_EMAILS): na próxima vez que o jogador abrir o jogo,
+ * zera o dinheiro do save e retira a suspensão. Acontece uma vez só por conta; reincidência volta a ser punida.
+ */
+export async function oneTimePardon(uid: number, email: string) {
+  if (!listOf(process.env.PARDON_ZERO_EMAILS).includes(email.toLowerCase())) return false;
+  const done = (await sql()`SELECT 1 FROM rm_incidents WHERE user_id = ${uid} AND kind = 'perdao-unico' LIMIT 1`) as any[];
+  if (done.length) return false;
+  const cur = await getLock(uid);
+  if (!cur.locked && cur.strikes === 0) return false;
+  await zeroMoney(uid, "perdão único");
+  await sql()`UPDATE rm_strikes SET strikes = 0, locked_until = NULL, permanent = false, reason = NULL, updated_at = now() WHERE user_id = ${uid}`;
+  await sql()`INSERT INTO rm_incidents (user_id, kind, details) VALUES (${uid}, 'perdao-unico', '{}'::jsonb)`;
+  return true;
+}
