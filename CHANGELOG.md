@@ -3,6 +3,12 @@
 Cada versão nova entra no topo. A automação do repositório posta a versão do topo no Discord quando ela é publicada.
 Formato de cada entrada: `## versão — data — título`, seguido de tópicos começando com `- `.
 
+## 0.12.0 — 16/12/2026 — Jogo limpo
+- O servidor agora confere cada save: dinheiro, atributos, peças, resultados e contratos precisam bater com o que é possível jogando.
+- Save alterado é descartado e o jogo volta do último save limpo.
+- Quem alterar o jogo ou abrir o console do navegador durante a partida é suspenso em escada: 4h, 8h, 12h, 24h, 3 dias, 7 dias e depois bloqueio permanente.
+- Correção: alguns pilotos mudavam de nome sozinhos ao abrir o jogo. Agora todo nome é único e fixo.
+
 ## 0.11.0 — 16/12/2026 — Contratos que se rompem, dilemas e pilotos pagantes
 - Patrocinadores agora cobram resultado: cada contrato tolera 3 ou 5 corridas seguidas sem cumprir meta. Passou disso, ele pode romper e a vaga fica livre.
 - A equipe também pode romper um patrocínio, pagando 40% do que já recebeu (mínimo de 10% do valor anual).
