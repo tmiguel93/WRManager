@@ -1,0 +1,57 @@
+name: Changelog no Discord
+
+# Roda quando o CHANGELOG.md muda na main e posta as versões novas no canal do Discord.
+# Também dá para rodar à mão (aba Actions): só a última versão ou o histórico inteiro.
+on:
+  push:
+    branches: [main]
+    paths: [CHANGELOG.md]
+  workflow_dispatch:
+    inputs:
+      quais:
+        description: "O que postar"
+        type: choice
+        options: [ultima, todas]
+        default: ultima
+
+permissions:
+  contents: read
+
+concurrency:
+  group: discord-changelog
+  cancel-in-progress: false
+
+jobs:
+  postar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Versão anterior do changelog
+        if: github.event_name == 'push'
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ] && git cat-file -e "$BEFORE:CHANGELOG.md" 2>/dev/null; then
+            git show "$BEFORE:CHANGELOG.md" > /tmp/changelog_antigo.md
+          else
+            : > /tmp/changelog_antigo.md
+          fi
+
+      - name: Esperar o deploy da Vercel terminar
+        if: github.event_name == 'push'
+        run: sleep 90
+
+      - name: Postar no Discord
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          QUAIS: ${{ inputs.quais }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            if [ "$QUAIS" = "todas" ]; then FLAG=--all; else FLAG=--latest; fi
+            python3 .github/scripts/discord_changelog.py --new CHANGELOG.md $FLAG
+          else
+            python3 .github/scripts/discord_changelog.py --new CHANGELOG.md --old /tmp/changelog_antigo.md
+          fi

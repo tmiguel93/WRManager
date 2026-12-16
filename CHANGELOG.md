@@ -1,0 +1,69 @@
+# Novidades do Racing Manager
+
+Cada versão nova entra no topo. A automação do repositório posta a versão do topo no Discord quando ela é publicada.
+Formato de cada entrada: `## versão — data — título`, seguido de tópicos começando com `- `.
+
+## 0.11.0 — 16/12/2026 — Contratos que se rompem, dilemas e pilotos pagantes
+- Patrocinadores agora cobram resultado: cada contrato tolera 3 ou 5 corridas seguidas sem cumprir meta. Passou disso, ele pode romper e a vaga fica livre.
+- A equipe também pode romper um patrocínio, pagando 40% do que já recebeu (mínimo de 10% do valor anual).
+- Pilotos com moral abaixo de 20 por duas semanas podem romper o contrato e pagar metade da multa à equipe.
+- Piloto em boa fase pode receber proposta de uma equipe da categoria de cima: liberar e receber a multa, ou segurar e lidar com a moral baixa.
+- 17 dilemas da semana: número do carro, status de 1º piloto, aumento, evento do patrocinador, pintura, mecânicos, investidor, simulador e outros. Cada escolha mexe em dinheiro, desenvolvimento, patrocínio ou moral.
+- Pilotos pagantes: trazem dinheiro a cada corrida que disputam, e o valor cresce com a categoria. Contrate como titular ou como reserva que entra antes da corrida, nunca no lugar do 1º piloto.
+
+## 0.10.0 — 16/12/2026 — Jogo no celular
+- Menu fixo embaixo, com Painel, Pilotos, Mercado, Patrocínio e Mais.
+- Tudo cabe na tela do celular: tabelas e filtros rolam de lado dentro do próprio quadro.
+- Dicas das siglas abrem com um toque.
+- Pinça com dois dedos para dar zoom na pista durante a corrida.
+- Página inicial mais legível.
+
+## 0.9.0 — 15/12/2026 — Patrocínios, estrelas e grids cheios
+- Ofertas de patrocínio agora vencem, há mais empresas e os valores subiram.
+- Peça aumento por porcentagem; se recusarem, às vezes voltam com um meio-termo.
+- Filtro de ofertas: Principal, Secundário e Cabem numa vaga.
+- Novos perfis de piloto: Superstar (atrai patrocínio, mas cai na noitada) e Encrenqueiro (briga, leva multa, se envolve em toques).
+- Endurance com 24 equipes por categoria e 3 classes no Turismo Regional.
+- O carro agora para de verdade na garagem da equipe no pit stop.
+- Pilotos não repetem nome, e os da sua Academy negociam sem exigir categoria superior.
+
+## 0.8.0 — 15/12/2026 — Mercado mais completo
+- Dicas explicando cada sigla de atributo.
+- Filtros no mercado: idade, geral, potencial, salário, multa, nacionalidade, característica e atributo mínimo.
+- Pilotos de fórmula, de endurance e polivalentes; fora da especialidade rendem um pouco menos.
+- Mais pilotos livres no endurance.
+- Extrato do caixa: o que entrou e saiu, item por item.
+- Classificação mostra a posição geral e na classe.
+
+## 0.7.0 — 15/12/2026 — Negociação transparente
+- O piloto explica por que recusou, fator a fator.
+- Contrapropostas: salário menor com luvas maiores, contrato mais longo, 1º piloto, multa menor.
+- Resumo animado ao passar a semana: caixa, notícias e próxima corrida.
+
+## 0.6.0 — 15/12/2026 — Comemorações e conversa com o piloto
+- Festa no Painel a cada vitória e tela de campeão (piloto ou equipe).
+- Elogie ou cobre o piloto no rádio e na imprensa: mexe na moral, e moral baixa faz errar mais.
+- Contagem de paradas de cada piloto na corrida.
+
+## 0.5.0 — 15/12/2026 — Lesões, zoom e desenvolvimento
+- Vagas de patrocínio visíveis no carro; o Comercial nível 5 abre mais 2.
+- Zoom no mapa da corrida com os acontecimentos marcados na pista.
+- Acidentes podem causar lesão de 2 a 4 semanas: suba alguém da Academy ou contrate um reserva.
+- A linha Engenheiro desenvolve duas peças ao mesmo tempo.
+
+## 0.4.0 — 15/12/2026 — Punições, chuva e ordens de equipe
+- Punições reais: limites de pista, toques, largada queimada, velocidade no pit.
+- Chuva que começa, para e volta, com pneu intermediário.
+- Ordens de equipe que mexem na relação entre os pilotos.
+
+## 0.3.0 — 15/12/2026 — Bandeiras e safety car
+- Bandeira amarela, VSC, safety car, vermelha, FCY e slow zone, como nas corridas de verdade.
+- Tempos de box mais realistas; carro batido é retirado da pista.
+
+## 0.2.0 — 15/12/2026 — Endurance e turismo
+- Nova carreira de endurance e turismo: 3 pilotos por carro, várias classes na pista e provas de até 24 horas.
+- Carros novos e velocidades 1×, 2× e 4×.
+
+## 0.1.0 — 15/12/2026 — Lançamento
+- Monte sua equipe do zero: pilotos, fornecedores, patrocínios, fábrica e Academy.
+- Da Fórmula Base ao grid mundial, com promoção ao terminar entre os três primeiros.
