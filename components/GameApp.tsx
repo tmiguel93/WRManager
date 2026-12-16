@@ -5,6 +5,7 @@ import type { World } from "@/game/types";
 import { Ctx, type GameCtx } from "./ctx";
 import NewGame from "./NewGame";
 import Shell from "./Shell";
+import { upgradeWorld } from "@/game/season";
 
 type Me = { uid: number; name: string; email: string } | null;
 
@@ -37,6 +38,7 @@ export default function GameApp() {
         } catch {}
       }
       if (w) {
+        upgradeWorld(w);
         worldRef.current = w;
         setWorld(w);
       }

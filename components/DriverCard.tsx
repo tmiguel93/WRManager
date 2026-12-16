@@ -1,6 +1,6 @@
 "use client";
-import { ovr, SKILLS } from "@/game/generate";
-import { cat, SKILL_SHORT, TRAITS } from "@/game/data";
+import { disciplineOf, offDiscipline, ovr, SKILLS } from "@/game/generate";
+import { cat, DISCIPLINE_DESC, DISCIPLINE_LABEL, SKILL_SHORT, skillTip, TRAITS } from "@/game/data";
 import type { Driver, Team } from "@/game/types";
 
 export function DriverCard({ d, team, showPotential = true, children, tier }: { d: Driver; team?: Team | null; showPotential?: boolean; children?: React.ReactNode; tier?: number }) {
@@ -20,7 +20,7 @@ export function DriverCard({ d, team, showPotential = true, children, tier }: { 
       }}
     >
       <div className="top-row">
-        <div className="ovr">
+        <div className="ovr" data-tip="Geral: média ponderada dos seis atributos. Ritmo e Disputa pesam mais.">
           {o}
           <small>geral · {d.nat}</small>
         </div>
@@ -34,7 +34,7 @@ export function DriverCard({ d, team, showPotential = true, children, tier }: { 
         {SKILLS.map((k) => {
           const v = Math.round(d.skills[k]);
           return (
-            <span key={k}>
+            <span key={k} data-tip={skillTip(k)} tabIndex={0}>
               <em>{SKILL_SHORT[k]}</em>
               <b className={v >= o + 6 ? "hi" : v <= o - 8 ? "lo" : ""}>{v}</b>
             </span>
@@ -42,13 +42,14 @@ export function DriverCard({ d, team, showPotential = true, children, tier }: { 
         })}
       </div>
       {showPotential && (
-        <div className="pot">
+        <div className="pot" data-tip="Potencial: até onde o geral pode chegar. A faixa estreita com olheiros melhores (Instalações › Olheiros).">
           Potencial {d.scoutLo === d.scoutHi ? d.scoutLo : `${d.scoutLo}–${d.scoutHi}`}
         </div>
       )}
       <div className="foot">
+        <span className={"chip disc " + disciplineOf(d) + (offDiscipline(d, tier ?? team?.tier ?? 10) ? " off" : "")} data-tip={DISCIPLINE_DESC[disciplineOf(d)]}>{DISCIPLINE_LABEL[disciplineOf(d)]}</span>
         {d.traits.map((t) => (
-          <span key={t} className="chip trait" title={TRAITS[t]}>{t}</span>
+          <span key={t} className="chip trait" data-tip={TRAITS[t]}>{t}</span>
         ))}
       </div>
       {children && <div style={{ padding: "0 12px 12px", position: "relative" }}>{children}</div>}

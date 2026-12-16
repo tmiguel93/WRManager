@@ -6,7 +6,7 @@ import { lapsFor } from "@/game/generate";
 import { money } from "@/game/market";
 import { applyRace, playerTeam } from "@/game/season";
 import { radioTalk, bestCompound, classPos, COMPOUND, FLAG_LABEL, flagNow, forecast, fmtLap, gripFactor, isNeutral, isSlick, nextDriver, qualify, raceClock, relationOf, simulateWhole, startRace, stepLap, teamOrder, teamOrderBlock, trackState, tyreLife, type CarState, type Compound, type Flag, type RaceState, type TeamOrder } from "@/game/sim";
-import type { Strategy } from "@/game/types";
+import type { Strategy, World } from "@/game/types";
 import { useGame } from "./ctx";
 import RaceCanvas, { type RaceView } from "./RaceCanvas";
 import TrackCanvas from "./TrackCanvas";
@@ -444,17 +444,30 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
 
           {stage === "quali" && (
             <section className="panel scroll">
-              <h3>Grid de largada</h3>
-              <table className="t">
+              <QualiReport world={world} quali={quali} endu={endu} />
+              <h3 style={{ marginTop: 14 }}>Grid de largada</h3>
+              <table className="t qgrid">
+                <thead>
+                  <tr>
+                    <th data-tip="Posição no grid geral, com todas as classes">Geral</th>
+                    {endu && <th data-tip="Posição dentro da sua classe (é ela que vale pontos)">Classe</th>}
+                    <th>{endu ? "Carro" : "Piloto"}</th>
+                    <th className="r" data-tip="Diferença para a pole geral">Para a pole</th>
+                    {endu && <th className="r" data-tip="Diferença para o mais rápido da mesma classe">Para a pole da classe</th>}
+                  </tr>
+                </thead>
                 <tbody>
                   {quali.map((q, i) => {
                     const dd = world.drivers[q.driverId];
                     const t = world.teams[dd.teamId!];
+                    const cp = qClassPos(world, quali, i);
                     return (
-                      <tr key={q.driverId} className={t.isPlayer ? "me" : ""}>
+                      <tr key={q.driverId} className={(t.isPlayer ? "me" : "") + (endu && cp.pos === 1 ? " clspole" : "")}>
                         <td className="num">{i + 1}</td>
-                        <td><div className="row" style={{ gap: 6 }}><TeamLogo team={t} size={18} />{endu ? <>{t.short} <span className="dim">{t.driverIds.map((id) => world.drivers[id]?.last).join(" / ")}</span> <span className="cls">{cat(t.tier).short}</span></> : <>{dd.first} <b>{dd.last}</b></>}</div></td>
+                        {endu && <td className="num"><span className={"cls" + (t.tier === team.tier ? " mine" : "")}>{cat(t.tier).short}</span>{cp.pos}º</td>}
+                        <td><div className="row" style={{ gap: 6 }}><TeamLogo team={t} size={18} />{endu ? <>{t.short} <span className="dim">{t.driverIds.map((id) => world.drivers[id]?.last).join(" / ")}</span></> : <>{dd.first} <b>{dd.last}</b></>}</div></td>
                         <td className={"r num" + (i === 0 ? " fast" : "")}>{i === 0 ? fmtLap(q.time) : `+${(q.time - quali[0].time).toFixed(3)}`}</td>
+                        {endu && <td className={"r num" + (cp.pos === 1 ? " fast" : "")}>{cp.pos === 1 ? fmtLap(q.time) : `+${cp.gap.toFixed(3)}`}</td>}
                       </tr>
                     );
                   })}
@@ -472,7 +485,7 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
                 const stint = Math.max(6, Math.round(2900 / (track.baseLap * (ccat.classFactor || 1))));
                 return (
                   <div className="order-card">
-                    <h3>Carro de {team.short} <span className="muted">larga em {quali.findIndex((q) => q.driverId === dd.id) + 1}º no geral</span></h3>
+                    <h3>Carro de {team.short} <span className="muted">larga em {quali.findIndex((q) => q.driverId === dd.id) + 1}º no geral · {qClassPos(world, quali, quali.findIndex((q) => q.driverId === dd.id)).pos}º na classe {cat(team.tier).short}</span></h3>
                     <div className="row between" style={{ marginTop: 8 }}>
                       <span className="muted">Quem larga</span>
                       <Seg label="Piloto da largada" value={String(s.startDriver ?? 0)} onChange={(v) => setStrat({ ...strat, [dd.id]: { ...s, startDriver: Number(v) } })} options={mine.map((m, i) => ({ v: String(i), l: m.last }))} />
@@ -828,6 +841,63 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
           </section>
         </div>
       )}
+    </div>
+  );
+}
+
+/** Posição e diferença dentro da classe (tier da equipe) de uma linha da classificação. */
+function qClassPos(world: World, quali: { driverId: string; time: number }[], i: number) {
+  if (i < 0) return { pos: 0, gap: 0, n: 0 };
+  const tierOf = (id: string) => world.teams[world.drivers[id]?.teamId ?? ""]?.tier;
+  const cls = tierOf(quali[i].driverId);
+  const same = quali.filter((q) => tierOf(q.driverId) === cls);
+  const pos = same.findIndex((q) => q.driverId === quali[i].driverId) + 1;
+  return { pos, gap: quali[i].time - same[0].time, n: same.length };
+}
+
+function QualiReport({ world, quali, endu }: { world: World; quali: { driverId: string; time: number }[]; endu: boolean }) {
+  const team = world.teams[world.player.teamId];
+  const mineIdx = quali.map((q, i) => ({ q, i })).filter(({ q }) => world.drivers[q.driverId]?.teamId === team.id);
+  const pole = quali[0];
+  const poleD = pole && world.drivers[pole.driverId];
+  const poleT = poleD && world.teams[poleD.teamId!];
+  if (!mineIdx.length) return null;
+  const verdict = (pos: number, n: number) => (pos === 1 ? "Pole position!" : pos <= 3 ? "Primeira fila de respeito." : pos <= Math.ceil(n / 3) ? "Bom resultado." : pos <= Math.ceil((n * 2) / 3) ? "No meio do pelotão." : "Classificação difícil.");
+  return (
+    <div className="qreport">
+      {mineIdx.map(({ q, i }) => {
+        const d = world.drivers[q.driverId];
+        const cp = qClassPos(world, quali, i);
+        const mate = !endu ? mineIdx.find((m) => m.i !== i) : undefined;
+        const clsPole = endu ? quali.find((x) => world.teams[world.drivers[x.driverId]?.teamId ?? ""]?.tier === team.tier) : undefined;
+        const clsPoleT = clsPole && world.teams[world.drivers[clsPole.driverId].teamId!];
+        return (
+          <div key={q.driverId} className={"qcard" + ((endu ? cp.pos : i + 1) === 1 ? " pole" : "")}>
+            <div className="qname">{endu ? `Carro de ${team.short}` : `${d.first} ${d.last}`}</div>
+            <div className="qpos">
+              {endu ? (
+                <>
+                  <div><b>{cp.pos}º</b><span>na classe {cat(team.tier).short}</span><small>de {cp.n} carros</small></div>
+                  <div><b>{i + 1}º</b><span>no geral</span><small>de {quali.length} carros</small></div>
+                </>
+              ) : (
+                <div><b>{i + 1}º</b><span>no grid</span><small>de {quali.length} pilotos</small></div>
+              )}
+            </div>
+            <p>
+              <b>{verdict(endu ? cp.pos : i + 1, endu ? cp.n : quali.length)}</b>{" "}
+              {endu
+                ? cp.pos === 1
+                  ? `Mais rápido da classe ${cat(team.tier).short}. ${i === 0 ? "E pole no geral também." : `Fica a +${(q.time - pole.time).toFixed(3)} da pole geral (${poleT?.short}, classe ${cat(poleT!.tier).short}).`}`
+                  : `+${cp.gap.toFixed(3)} para a pole da classe (${clsPoleT?.short}) e +${(q.time - pole.time).toFixed(3)} para a pole geral (${poleT?.short}, classe ${cat(poleT!.tier).short}).`
+                : i === 0
+                  ? `Volta de ${fmtLap(q.time)}.`
+                  : `+${(q.time - pole.time).toFixed(3)} para a pole de ${poleD?.last} (${poleT?.short}).`}
+              {mate && ` ${mate.i > i ? "À frente" : "Atrás"} do companheiro ${world.drivers[mate.q.driverId].last} por ${Math.abs(q.time - mate.q.time).toFixed(3)} s.`}
+            </p>
+          </div>
+        );
+      })}
     </div>
   );
 }

@@ -4,8 +4,8 @@ import {
   baseTier, eqTier, familyOf, isEndurance, seatsFor, topTier,
   cat, CHAMP_PRIZE, FACILITIES, isWindow, POINTS, RACE_PRIZE, RULE_POOL, SEASON_END_WEEK, TRAITS, VOTE_WEEK,
 } from "./data";
-import { makeCalendar, makeDriver, ovr, supplierFits, supplierRel, SKILLS } from "./generate";
-import { addFinance, aiFillSeats, freeSponsorSlots, genSponsorOffers, money, pushNews } from "./market";
+import { makeCalendar, makeDriver, offDiscipline, ovr, rollDiscipline, supplierFits, supplierRel, SKILLS } from "./generate";
+import { addFinance, aiFillSeats, ensureFreePool, freeSponsorSlots, genSponsorOffers, money, pushNews } from "./market";
 import { getMods } from "./mods";
 import { applyInjury, weeklyInjuries } from "./injury";
 import { carRating, driverNorm, raceRows, weightsFor, type RaceState } from "./sim";
@@ -142,6 +142,7 @@ export function advanceWeek(w: World): string[] {
 }
 
 function monthly(w: World, rng: RNG) {
+  ensureFreePool(w, rng);
   // vaga de patrocínio livre atrai propostas
   const free = freeSponsorSlots(w);
   for (const slot of ["principal", "secundário"] as const) {
@@ -200,6 +201,15 @@ function grow(d: Driver, rate: number, rng: RNG) {
 
 function newYear(w: World, rng: RNG) {
   w.phase = "preseason";
+  // quem passou a temporada fora da especialidade pode virar polivalente
+  for (const d of Object.values(w.drivers)) {
+    const t = d.teamId ? w.teams[d.teamId] : null;
+    if (!t || d.retired || !offDiscipline(d, t.tier) || d.season.points + d.stats.races === 0) continue;
+    if (rng.chance(0.35)) {
+      d.discipline = "poli";
+      if (t.isPlayer) pushNews(w, `${d.first} ${d.last} virou polivalente`, "good", "Depois de uma temporada inteira fora da especialidade, ele se adaptou e agora rende igual em fórmula e endurance.");
+    }
+  }
   for (const t of Object.values(w.teams)) t.season = { points: 0, wins: 0, podiums: 0 };
   for (const d of Object.values(w.drivers)) d.season = { points: 0, wins: 0, podiums: 0, best: 0 };
   w.calendar = makeCalendar(rng, w.tracks, playerTeam(w).tier);
@@ -217,6 +227,7 @@ export function openWindow(w: World, rng: RNG) {
   w.rules.proposals = rng.shuffle(RULE_POOL.slice()).slice(0, 3);
   w.rules.voted = undefined;
   newScoutPool(w, rng);
+  ensureFreePool(w, rng);
   p.sponsorOffers = [];
   genSponsorOffers(w, rng);
   pushNews(w, "Janela de negociações aberta", "info", "Até o fim de janeiro: contratos de pilotos, patrocínios e fornecedores para a próxima temporada.");
@@ -665,7 +676,7 @@ function evolveDrivers(w: World, rng: RNG) {
   // novos talentos entram pela base
   const total = Object.values(retiredByTier).reduce((a, b) => a + b, 0);
   for (let i = 0; i < total + 6; i++) {
-    const tier = rng.pick([10, 10, 9, 9, 8, 7, 6, 5, 4, 3, 20, 20, 19, 18, 17, 16]);
+    const tier = rng.pick([10, 10, 9, 9, 8, 7, 6, 5, 4, 3, 20, 20, 20, 19, 19, 18, 17, 16, 15]);
     const d = makeDriver(w, rng, tier, { age: rng.int(16, 21) });
     w.drivers[d.id] = d;
   }
@@ -823,4 +834,20 @@ export function pressTalk(w: World, driverId: string, kind: "praise" | "criticiz
   d.reputation = clamp(d.reputation - 1, 1, 99);
   pushNews(w, `Chefe critica ${d.first} ${d.last} em público`, "bad", good ? `${d.last} não engoliu: tinha feito uma boa corrida.` : "A cobrança pública pesa no ambiente da equipe.");
   return `${d.last}: moral −${Math.round(m)}, reputação −1. Moral baixa aumenta erros e batidas.`;
+}
+
+/** Ajusta saves antigos ao carregar: especialidade dos pilotos e mercado de agentes livres. */
+export function upgradeWorld(w: World) {
+  let changed = false;
+  for (const d of Object.values(w.drivers)) {
+    if (d.discipline) continue;
+    const t = d.teamId ? w.teams[d.teamId] : null;
+    const n = Number(String(d.id).replace(/\D/g, "")) || 1;
+    d.discipline = rollDiscipline(new RNG((w.seed ^ (n * 2654435761)) >>> 0), t ? t.tier : 10);
+    // quem já está numa equipe não fica fora da especialidade de repente
+    if (t && offDiscipline(d, t.tier)) d.discipline = "poli";
+    changed = true;
+  }
+  if (ensureFreePool(w, rngFor(w, 77)) > 0) changed = true;
+  return changed;
 }

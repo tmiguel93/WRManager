@@ -71,9 +71,10 @@ export function signReserve(w: World, driverId: string, forId: string): string |
   const inj = w.drivers[forId];
   if (!r || !inj?.injury) return "Piloto indisponível.";
   const fee = r.academy ? 0 : reserveFee(w, r, inj.injury.weeksLeft);
-  if (fee > w.player.money) return `Caixa insuficiente: a taxa é ${money(fee)}.`;
+  // sem caixa a taxa vira dívida: uma lesão nunca pode travar a temporada
+  const debt = fee > w.player.money;
   hireReserve(w, t, r, forId, fee);
-  pushNews(w, `${fullName(r)} substitui ${inj.last}`, "info", r.contract?.fromAcademy ? "Sobe da Academy enquanto o titular se recupera." : `Reserva contratado até a volta do titular${fee ? ` por ${money(fee)}` : ""}.`);
+  pushNews(w, `${fullName(r)} substitui ${inj.last}`, debt ? "bad" : "info", r.contract?.fromAcademy ? "Sobe da Academy enquanto o titular se recupera." : `Reserva contratado até a volta do titular${fee ? ` por ${money(fee)}` : ""}.${debt ? " O caixa não cobria a taxa: o valor entrou como dívida." : ""}`);
   return null;
 }
 

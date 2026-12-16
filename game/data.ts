@@ -101,6 +101,28 @@ export const SKILL_SHORT: Record<SkillKey, string> = {
   feedback: "FDB",
 };
 
+export const SKILL_DESC: Record<SkillKey, string> = {
+  pace: "Velocidade pura: tempo de volta na classificação e no ritmo de corrida.",
+  racecraft: "Disputa roda a roda: facilidade para ultrapassar e para defender posição.",
+  consistency: "Regularidade volta a volta: menos erros, rodadas e acidentes.",
+  tyre: "Trato com os pneus: faz o jogo durar mais voltas e cair menos no fim.",
+  wet: "Rendimento com chuva ou pista molhada.",
+  feedback: "Retorno técnico: acelera e melhora o desenvolvimento das peças.",
+};
+export const skillTip = (k: SkillKey) => `${SKILL_LABEL[k]} (${SKILL_SHORT[k]}): ${SKILL_DESC[k]}`;
+
+export const DISCIPLINE_LABEL: Record<"formula" | "endurance" | "poli", string> = {
+  formula: "Fórmula",
+  endurance: "Endurance",
+  poli: "Polivalente",
+};
+export const DISCIPLINE_DESC: Record<"formula" | "endurance" | "poli", string> = {
+  formula: "Especialista em monopostos. Em carros de endurance rende um pouco menos e cobra mais para mudar.",
+  endurance: "Especialista em protótipos, GT e turismo. Em fórmula rende um pouco menos e cobra mais para mudar.",
+  poli: "Polivalente: rende igual em fórmula e em endurance e topa os dois mundos.",
+};
+export const OFF_DISCIPLINE = 3; // pontos de geral perdidos fora da especialidade
+
 export const TRAITS: Record<string, string> = {
   "Rei da Chuva": "Rende muito mais em pista molhada.",
   "Gestor de Pneus": "Desgasta menos os pneus.",

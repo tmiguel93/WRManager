@@ -1,6 +1,6 @@
 import { RNG, clamp } from "./rng";
 import { cat, CATEGORIES, eqTier, familyOf, isEndurance, seatsFor } from "./data";
-import { makeAIContract, makeDriver, nid, ovr, salaryNorm, supplierFits, supplierPrice } from "./generate";
+import { disciplineOf, makeAIContract, makeDriver, nid, offDiscipline, ovr, salaryNorm, supplierFits, supplierPrice } from "./generate";
 import { getMods } from "./mods";
 import type { Contract, Driver, SponsorObjective, SponsorOffer, SuppliedPart, Team, World } from "./types";
 
@@ -120,6 +120,12 @@ export function scoreOffer(world: World, d: Driver, team: Team, offer: Offer) {
   if (offer.releaseClause > demand * 6) {
     need *= 1.08;
     reasons.push({ text: "Multa rescisória alta demais", tone: "bad" });
+  }
+  if (offDiscipline(d, team.tier)) {
+    need *= 1.1;
+    reasons.push({ text: isEndurance(team.tier) ? "Especialista em fórmula: resiste a ir para o endurance" : "Especialista em endurance: resiste a ir para a fórmula", tone: "bad" });
+  } else if (disciplineOf(d) === "poli") {
+    reasons.push({ text: "Polivalente: topa fórmula e endurance", tone: "good" });
   }
   const repFactor = 1 + (team.reputation - d.reputation) / 220;
   if (repFactor < 0.93) reasons.push({ text: "Acha a equipe pequena para a reputação dele", tone: "bad" });
@@ -472,7 +478,7 @@ export function aiFillSeats(world: World, rng: RNG, aggressive = false) {
     if (!aggressive && rng.chance(0.55)) continue;
     while (t.driverIds.length < seatsFor(t.tier)) {
       const candidates = free
-        .filter((d) => !d.teamId && Math.abs(preferredTier(d, familyOf(t.tier)) - t.tier) <= 1)
+        .filter((d) => !d.teamId && Math.abs(preferredTier(d, familyOf(t.tier)) - t.tier) <= 1 && (!offDiscipline(d, t.tier) || rng.chance(0.15)))
         .sort((a, b) => ovr(b) - ovr(a));
       let d = candidates[rng.int(0, Math.min(3, candidates.length - 1))];
       if (!d) {
@@ -490,4 +496,37 @@ function makeAIDriverFor(world: World, rng: RNG, t: Team): Driver {
   const d = makeDriver(world, rng, t.tier);
   world.drivers[d.id] = d;
   return d;
+}
+
+/** Quantos agentes livres cada categoria deve ter (endurance usa 3 pilotos por carro). */
+export function freePoolTarget(tier: number, playerTier: number) {
+  const near = Math.abs(tier - playerTier) <= 2 && familyOf(tier) === familyOf(playerTier);
+  if (isEndurance(tier)) return near ? 16 : 9;
+  return near ? 9 : 5;
+}
+
+/** Completa o mercado de agentes livres, sobretudo nas categorias perto do jogador. */
+export function ensureFreePool(world: World, rng: RNG) {
+  const playerTier = world.teams[world.player.teamId]?.tier ?? 10;
+  const free = Object.values(world.drivers).filter((d) => !d.teamId && !d.retired && !d.academy && d.age >= 15);
+  const count: Record<number, number> = {};
+  for (const d of free) {
+    for (const fam of ["formula", "endurance"] as const) {
+      if (offDiscipline(d, fam === "endurance" ? 20 : 10)) continue;
+      const pt = preferredTier(d, fam);
+      count[pt] = (count[pt] || 0) + 1;
+    }
+  }
+  let added = 0;
+  for (const c of CATEGORIES) {
+    const missing = freePoolTarget(c.tier, playerTier) - (count[c.tier] || 0);
+    for (let k = 0; k < missing; k++) {
+      // nível no meio da faixa da categoria para cair como "preferida" dela
+      const [lo, hi] = c.driverLevel;
+      const d = makeDriver(world, rng, c.tier, { level: rng.range(lo + (hi - lo) * 0.2, hi - (hi - lo) * 0.15) });
+      world.drivers[d.id] = d;
+      added++;
+    }
+  }
+  return added;
 }

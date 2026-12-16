@@ -8,6 +8,8 @@ import { cat, isWindow, weekLabel, VOTE_WEEK } from "@/game/data";
 import { freeSponsorSlots } from "@/game/market";
 import { TitleCelebration } from "./Celebrate";
 import WeekRecap, { type Recap } from "./WeekRecap";
+import TipLayer from "./TipLayer";
+import CashBox from "./CashBox";
 import { advanceWeek, answerFamily, answerPromotion, blockers, currentRace, nextRace, playerTeam, vote } from "@/game/season";
 import { isEndurance, seatsFor } from "@/game/data";
 import { useGame } from "./ctx";
@@ -167,7 +169,7 @@ export default function Shell({ screen, setScreen, onLogout, onReset, registerGo
           <span className={"phase " + (window ? "window" : world.phase === "season" ? "season" : "")}>{phaseLabel}</span>
           <div className="kv">
             Caixa
-            <b><MoneyTicker value={world.player.money} /></b>
+            <CashBox />
           </div>
           <div className="kv">
             Próxima etapa
@@ -258,6 +260,7 @@ export default function Shell({ screen, setScreen, onLogout, onReset, registerGo
       )}
 
       <WeekRecap recap={recap} onDone={() => setRecap(null)} />
+      <TipLayer />
       {racing !== null && <RaceWeekend eventIndex={racing} onClose={() => setRacing(null)} />}
     </div>
   );

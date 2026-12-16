@@ -1,6 +1,6 @@
 import { RNG, clamp } from "./rng";
-import { BASE_WEIGHTS, cat, isEndurance, POINTS, TRACK_KIND_WEIGHTS } from "./data";
-import { lapsFor, ovr } from "./generate";
+import { BASE_WEIGHTS, cat, isEndurance, OFF_DISCIPLINE, POINTS, TRACK_KIND_WEIGHTS } from "./data";
+import { lapsFor, offDiscipline, ovr } from "./generate";
 import { getMods } from "./mods";
 import type { Driver, PartKey, RaceResultRow, Strategy, Team, Track, World } from "./types";
 
@@ -190,6 +190,7 @@ export function driverNorm(d: Driver, tier: number, wet: boolean) {
   const c = cat(tier);
   const mid = (c.driverLevel[0] + c.driverLevel[1]) / 2;
   let o = ovr(d);
+  if (offDiscipline(d, tier)) o -= OFF_DISCIPLINE;
   if (wet) o = o * 0.6 + d.skills.wet * 0.4 + (d.traits.includes("Rei da Chuva") ? 4 : 0);
   return 50 + (o - mid) * 2.1;
 }

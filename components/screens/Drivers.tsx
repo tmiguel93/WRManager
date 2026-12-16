@@ -79,7 +79,7 @@ export default function Drivers() {
                   {opts.free.map(({ d, fee }) => (
                     <div key={d.id} className="row between" style={{ padding: "4px 0" }}>
                       <span>{d.first} {d.last} <span className="dim">· {d.age} anos · geral {ovr(d)}</span></span>
-                      <button className="btn small" disabled={fee > world.player.money} onClick={() => pick(d.id)}>{money(fee)}</button>
+                      <button className="btn small" data-tip={fee > world.player.money ? "O caixa não cobre: a taxa entra como dívida." : undefined} onClick={() => pick(d.id)}>{money(fee)}</button>
                     </div>
                   ))}
                 </div>

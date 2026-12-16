@@ -40,7 +40,7 @@ export function makeDriver(
   w: World | { idCounter: number },
   rng: RNG,
   tier: number,
-  opts: { age?: number; level?: number; nat?: string; young?: boolean; usedNumbers?: Set<number> } = {},
+  opts: { age?: number; level?: number; nat?: string; young?: boolean; usedNumbers?: Set<number>; discipline?: Driver["discipline"] } = {},
 ): Driver {
   const c = cat(tier);
   const nat = opts.nat || rng.pick(NAT_POOL[natTier(tier)]);
@@ -99,7 +99,24 @@ export function makeDriver(
     academy: false,
     stats: { races: 0, wins: 0, podiums: 0, points: 0, titles: 0, poles: 0, wetWins: 0 },
     season: { points: 0, wins: 0, podiums: 0, best: 0 },
+    discipline: opts.discipline ?? rollDiscipline(rng, tier),
   };
+}
+
+/** Especialidade sorteada pela categoria de origem: a maioria é especialista, uns 30% são polivalentes. */
+export function rollDiscipline(rng: RNG, tier: number): Driver["discipline"] {
+  const end = tier > 10;
+  return rng.chance(end ? 0.36 : 0.28) ? "poli" : end ? "endurance" : "formula";
+}
+
+export function disciplineOf(d: Driver): NonNullable<Driver["discipline"]> {
+  return d.discipline ?? "poli";
+}
+
+/** O piloto está fora da especialidade nesta categoria? */
+export function offDiscipline(d: Driver, tier: number) {
+  const dis = disciplineOf(d);
+  return dis !== "poli" && dis !== (tier > 10 ? "endurance" : "formula");
 }
 
 export function salaryNorm(tier: number, o: number): number {
@@ -395,7 +412,8 @@ export function generateWorld(setup: PlayerSetup): World {
       }
     }
     // agentes livres
-    const free = c.tier === startTier ? 12 : eqTier(c.tier) >= 7 ? 6 : 4;
+    const end = c.family === "endurance";
+    const free = c.tier === startTier ? (end ? 26 : 12) : end ? (eqTier(c.tier) >= 7 ? 12 : 8) : eqTier(c.tier) >= 7 ? 6 : 4;
     for (let k = 0; k < free; k++) {
       const d = makeDriver(w, rng, c.tier, { usedNumbers: used });
       w.drivers[d.id] = d;

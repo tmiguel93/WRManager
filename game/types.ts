@@ -27,6 +27,8 @@ export interface DriverStats {
   wetWins: number;
 }
 
+export type Discipline = "formula" | "endurance" | "poli";
+
 export interface Driver {
   id: string;
   first: string;
@@ -52,6 +54,7 @@ export interface Driver {
   negotiationsLeft?: number;
   mood?: number; // tolerância na negociação atual
   legend?: string; // piloto real a que remete
+  discipline?: Discipline; // especialidade (fórmula, endurance ou os dois)
 }
 
 export interface LogoSpec {
