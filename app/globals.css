@@ -835,3 +835,4 @@ button[data-tip], .thsort { cursor: pointer; }
 .lockcard .ladder span { font-size: 12px; padding: 2px 8px; border-radius: 10px; border: 1px solid var(--line); color: var(--muted); }
 .lockcard .ladder span.on { border-color: #ff7b7b; color: #ffb3b7; }
 .lockcard .ladder span.now { background: #ff7b7b; color: #1a1f27; font-weight: 700; }
+.admin a.btn { color: var(--paper); text-decoration: none; }

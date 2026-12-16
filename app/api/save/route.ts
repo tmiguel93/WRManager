@@ -44,6 +44,11 @@ export async function PUT(req: Request) {
   } catch (e) {
     verdict = { violations: [{ code: "formato", what: "Save em formato inválido." }], legacy: [] };
   }
+  // aba aberta com a versão antiga do jogo durante a atualização: recusa sem punir e pede para recarregar
+  const oldClient = (next?.saveFormat ?? 0) < SAVE_VERSION && (!prev || (prev.saveFormat ?? 0) < SAVE_VERSION);
+  if (verdict.violations.length && oldClient && !isAdmin(s.email)) {
+    return NextResponse.json({ error: "O jogo foi atualizado. Recarregue a página.", reload: true }, { status: 409 });
+  }
   if (verdict.violations.length && !isAdmin(s.email)) {
     const reason = verdict.violations[0].what;
     const l = await punish(s.uid, "save", reason, { violations: verdict.violations.slice(0, 20), year: next?.year, week: next?.week });

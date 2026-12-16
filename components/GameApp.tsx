@@ -61,6 +61,10 @@ export default function GameApp() {
         const r = await fetch("/api/save", { method: "PUT", body, headers: { "Content-Type": "application/json" } });
         if (r.status === 409 || r.status === 423) {
           const j = await r.json().catch(() => null);
+          if (j?.reload) {
+            location.reload();
+            return;
+          }
           if (j?.lock) setLock(j.lock);
           return;
         }
