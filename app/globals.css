@@ -565,3 +565,35 @@ body::before {
 .zoomctl .btn { min-width: 34px; justify-content: center; background: rgba(12,15,20,.8); backdrop-filter: blur(4px); }
 .racecanvas.zoomed { cursor: grab; touch-action: none; }
 .racecanvas.zoomed:active { cursor: grabbing; }
+
+/* ——— paradas, rádio, moral ——— */
+.tower .tr { grid-template-columns: 26px 6px 1fr 54px 72px 22px 20px; }
+.stops { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 4px; font-family: var(--num); font-size: 11px; font-weight: 800; color: #0d1117; background: #47a3ff; }
+.stops.zero { background: transparent; color: var(--muted); box-shadow: inset 0 0 0 1px var(--line); }
+.radiotalk { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.moral { font-family: var(--num); font-size: 12px; font-weight: 600; margin-left: 6px; }
+.press { border-left: 3px solid var(--team); }
+
+/* ——— comemorações ——— */
+.winbanner { position: relative; overflow: hidden; display: flex; align-items: center; gap: 18px; margin: 0 0 16px; padding: 18px 22px; border-radius: var(--r-m); border: 1px solid var(--line); background: linear-gradient(110deg, color-mix(in srgb, var(--c1) 45%, #10141a) 0%, #10141a 70%); }
+.winbanner.gold { border-color: #f5c542; box-shadow: 0 0 0 1px rgba(245,197,66,.25), 0 18px 40px -20px rgba(245,197,66,.45); }
+.winbanner .wb-text { flex: 1; position: relative; z-index: 1; }
+.winbanner h2 { margin: 2px 0 4px; font-size: 30px; }
+.winbanner p { margin: 0; }
+.wb-kicker { font-size: 13px; font-weight: 700; color: #f5c542; }
+.winbanner svg { position: relative; z-index: 1; flex: none; animation: trophyIn .7s cubic-bezier(.2,1.4,.4,1) both; }
+@keyframes trophyIn { from { transform: translateY(14px) scale(.6) rotate(-12deg); opacity: 0; } }
+.confetti { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.confetti i { position: absolute; top: -12px; width: 7px; height: 12px; border-radius: 1px; opacity: .9; animation-name: confettiFall; animation-timing-function: linear; animation-iteration-count: 3; }
+@keyframes confettiFall { to { transform: translateY(110vh) rotate(720deg); } }
+.titlecel { position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; padding: 20px; background: radial-gradient(circle at 50% 35%, color-mix(in srgb, var(--c1) 40%, rgba(8,10,14,.92)), rgba(8,10,14,.96) 65%); animation: titleIn .5s ease both; }
+@keyframes titleIn { from { opacity: 0; } }
+.titlecel .tc-card { position: relative; z-index: 1; max-width: 560px; text-align: center; padding: 28px 30px; border-radius: 14px; border: 1px solid #f5c542; background: rgba(14,17,22,.88); box-shadow: 0 30px 80px -30px rgba(245,197,66,.5); }
+.titlecel h1 { font-size: 40px; margin: 8px 0 6px; line-height: 1.05; }
+.titlecel p { margin: 0 0 6px; color: var(--muted); }
+.titlecel svg { animation: trophyIn .9s cubic-bezier(.2,1.4,.4,1) both; filter: drop-shadow(0 10px 24px rgba(245,197,66,.45)); }
+@media (prefers-reduced-motion: reduce) {
+  .confetti { display: none; }
+  .winbanner svg, .titlecel svg, .titlecel { animation: none; }
+}
+@media (max-width: 640px) { .winbanner { flex-wrap: wrap; } .winbanner h2 { font-size: 24px; } .titlecel h1 { font-size: 30px; } }

@@ -79,6 +79,9 @@ export interface CarState {
   penSG?: number; // stop & go pendente (segundos)
   pens?: string[]; // resumo para torre e resultado
   penTotal?: number; // segundos de punição já somados ao tempo
+  talk?: { praise?: boolean; push?: boolean }; // rádio do chefe nesta corrida
+  errMul?: number; // efeito do rádio sobre os erros
+  paceBonus?: number; // segundos por volta (cobrança)
   holdBehind?: string; // ordem de equipe: não atacar este piloto
   swapWith?: string; // ordem de equipe: deixar este piloto passar
 }
@@ -494,6 +497,40 @@ function applyLeftoverPenalties(st: RaceState) {
   order.forEach((c, i) => (c.pos = i + 1));
 }
 
+// ——— conversa do chefe com o piloto ———
+/** Está indo bem nesta corrida? Compara posição com a largada e erros recentes. */
+function goingWell(st: RaceState, c: CarState) {
+  const recentErr = st.log.some((e) => e.driverId === c.driverId && (e.kind === "error" || e.kind === "pen") && e.lap >= st.lap - 3);
+  const pos = st.endurance ? classPos(st, c) : c.pos;
+  return !recentErr && !c.dnf && (pos <= c.grid || pos <= 3);
+}
+
+/** Rádio na corrida: elogiar ou cobrar o piloto ao volante. Uma vez de cada por corrida. */
+export function radioTalk(world: World, st: RaceState, carKey: string, kind: "praise" | "push"): string {
+  const c = st.cars.find((x) => x.driverId === carKey && x.player);
+  if (!c || c.dnf) return "Carro fora da corrida.";
+  c.talk = c.talk || {};
+  if (c.talk[kind]) return kind === "praise" ? "Você já elogiou nesta corrida." : "Você já cobrou nesta corrida.";
+  c.talk[kind] = true;
+  const d = world.drivers[atWheel(c)];
+  const nm = `${d.first[0]}. ${d.last}`;
+  const calm = d.traits.includes("Cabeça Fria");
+  const well = goingWell(st, c);
+  if (kind === "praise") {
+    const gain = well ? 5 : 2;
+    d.morale = clamp(d.morale + gain, 5, 100);
+    c.errMul = (c.errMul ?? 1) * (well ? 0.8 : 0.95);
+    st.log.push({ lap: st.lap, text: well ? `Rádio: "Grande corrida, ${d.first}!" ${nm} responde confiante.` : `Rádio: "Bom trabalho, ${d.first}." ${nm} responde seco: o elogio soou falso.`, tone: "good", driverId: c.driverId, kind: "order" });
+    return well ? `${d.last} ganhou confiança (+${gain} de moral).` : `Elogio fraco: ${d.last} não está indo bem (+${gain}).`;
+  }
+  const loss = well ? 8 : 4;
+  d.morale = clamp(d.morale - (calm ? Math.round(loss / 2) : loss), 5, 100);
+  c.paceBonus = (c.paceBonus ?? 0) + 0.15;
+  c.errMul = (c.errMul ?? 1) * (calm ? 1.2 : 1.5);
+  st.log.push({ lap: st.lap, text: well ? `Rádio: "Precisa de mais, ${d.first}!" ${nm} reclama: estava fazendo uma boa corrida.` : `Rádio: "Acorda, ${d.first}! Quero mais ritmo." ${nm} vai forçar mais.`, tone: "bad", driverId: c.driverId, kind: "order" });
+  return `${d.last} vai forçar o ritmo, mas pode errar mais (−${calm ? Math.round(loss / 2) : loss} de moral).`;
+}
+
 // ——— relação entre companheiros e ordens de equipe ———
 const relKey = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
 export function relationOf(world: World, a: string, b: string) {
@@ -718,6 +755,7 @@ export function stepLap(world: World, st: RaceState): RaceState {
         if (mate && mate.total > c.total) t += Math.min(8, mate.total - c.total) + 0.6;
       }
       t += c.mode === "atacar" ? -0.32 : c.mode === "poupar" ? 0.42 : 0;
+      t -= c.paceBonus ?? 0;
       let sd = 0.22 + (100 - d.skills.consistency) / 220 + (c.mode === "atacar" ? 0.08 : 0);
       if (c.player) sd *= 1 - mods.morale / 200;
       t += rng.gauss(0, sd);
@@ -751,6 +789,9 @@ export function stepLap(world: World, st: RaceState): RaceState {
     if (c.tyre === "inter" && w > 0.7) errP *= 1.8;
     if (d.traits.includes("Cabeça Fria")) errP *= 0.5;
     if (c.player) errP *= 1 - mods.morale / 100;
+    // moral baixa: mais erros e acidentes; moral alta: mais calma
+    errP *= 1 + (60 - d.morale) / 120;
+    errP *= c.errMul ?? 1;
     if (neutral) errP *= 0.1;
     if (restart) errP *= 1.6;
     const at = rng.next();
@@ -1168,6 +1209,8 @@ function stepEndurance(world: World, st: RaceState): RaceState {
     if (isSlick(c.tyre) && w > 0.2) errP *= 1 + (w - 0.2) * 10;
     if (c.tyre === "inter" && w > 0.7) errP *= 1.8;
     if (d.traits.includes("Cabeça Fria")) errP *= 0.5;
+    errP *= 1 + (60 - d.morale) / 120;
+    errP *= c.errMul ?? 1;
     if (neutral) errP *= 0.1;
     const at = rng.next();
     if (rng.chance(errP)) {

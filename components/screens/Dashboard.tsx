@@ -3,6 +3,7 @@ import { cat, isEndurance, isWindow, seatsFor, weekLabel } from "@/game/data";
 import { ovr } from "@/game/generate";
 import TrackCanvas from "../TrackCanvas";
 import { CarSprite } from "../CarSprite";
+import { WinBanner } from "../Celebrate";
 import { freeSponsorSlots } from "@/game/market";
 import { blockers, currentRace, nextRace, playerTeam, SUPPLIED, teamStandings } from "@/game/season";
 import { carRating, forecast, weightsFor } from "@/game/sim";
@@ -21,7 +22,8 @@ export function carSummary(world: ReturnType<typeof useGame>["world"]) {
 }
 
 export default function Dashboard({ onRace }: { onRace: () => void }) {
-  const { world, go } = useGame();
+  const { world, go, act } = useGame();
+  const banner = (world.player.celebrations || []).filter((c) => c.kind === "win" || c.kind === "podium").slice(-1)[0];
   const team = playerTeam(world);
   const p = world.player;
   const block = blockers(world);
@@ -60,6 +62,7 @@ export default function Dashboard({ onRace }: { onRace: () => void }) {
           <p>{cat(team.tier).name} · temporada {world.week >= 47 ? world.year + 1 : world.year} · chefe {p.manager}</p>
         </div>
       </div>
+      {banner && <WinBanner c={banner} team={playerTeam(world)} world={world} onClose={() => act((w) => { w.player.celebrations = (w.player.celebrations || []).filter((x) => x.id !== banner.id); })} />}
       {nr && track && (
         <section className="hero">
           <TrackCanvas track={track} label={`Traçado de ${track.name}`} />

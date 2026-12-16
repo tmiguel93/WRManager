@@ -1,10 +1,11 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { cat, isEndurance, weekLabel } from "@/game/data";
+import { pressTalk } from "@/game/season";
 import { lapsFor } from "@/game/generate";
 import { money } from "@/game/market";
 import { applyRace, playerTeam } from "@/game/season";
-import { bestCompound, classPos, COMPOUND, FLAG_LABEL, flagNow, forecast, fmtLap, gripFactor, isNeutral, isSlick, nextDriver, qualify, raceClock, relationOf, simulateWhole, startRace, stepLap, teamOrder, teamOrderBlock, trackState, tyreLife, type CarState, type Compound, type Flag, type RaceState, type TeamOrder } from "@/game/sim";
+import { radioTalk, bestCompound, classPos, COMPOUND, FLAG_LABEL, flagNow, forecast, fmtLap, gripFactor, isNeutral, isSlick, nextDriver, qualify, raceClock, relationOf, simulateWhole, startRace, stepLap, teamOrder, teamOrderBlock, trackState, tyreLife, type CarState, type Compound, type Flag, type RaceState, type TeamOrder } from "@/game/sim";
 import type { Strategy } from "@/game/types";
 import { useGame } from "./ctx";
 import RaceCanvas, { type RaceView } from "./RaceCanvas";
@@ -20,6 +21,15 @@ function lapMsFor(st: RaceState | null, speed: Speed) {
   if (st.endurance) return (((st.minutes1x || 60) * 60000) / st.laps) * (1.5 / SPEED_MULT[speed]);
   return (st.baseLap * 1000) / SPEED_MULT[speed];
 }
+/** Número de paradas no box (pneus/combustível). */
+function StopsPill({ n }: { n: number }) {
+  return (
+    <span className={"stops" + (n === 0 ? " zero" : "")} title={`${n} parada${n === 1 ? "" : "s"} no box`} aria-label={`${n} paradas`}>
+      {n}
+    </span>
+  );
+}
+
 const TYRE_NAME: Record<Compound, string> = { macio: "Macio", médio: "Médio", duro: "Duro", inter: "Inter", chuva: "Chuva" };
 function PitButtons({ w, disabled, onPick }: { w: number; disabled: boolean; onPick: (c: Compound) => void }) {
   const best = bestCompound(w);
@@ -338,6 +348,29 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
     finish(s);
   }
 
+  const [talkMsg, setTalkMsg] = useState<Record<string, string>>({});
+  const [pressDone, setPressDone] = useState<Record<string, string>>({});
+  function RadioTalk({ c }: { c: CarState }) {
+    const said = c.talk || {};
+    const say = (kind: "praise" | "push") => {
+      const msg = act((w) => radioTalk(w, stRef.current!, c.driverId, kind));
+      view.current.st = stRef.current;
+      setSt({ ...stRef.current! });
+      setTalkMsg((m) => ({ ...m, [c.driverId]: msg }));
+    };
+    return (
+      <div className="radiotalk" role="group" aria-label="Rádio com o piloto">
+        <button className="btn small" disabled={!racing || !!said.praise} title="Elogiar pelo rádio: sobe a moral; se ele estiver indo bem, erra menos no resto da corrida" onClick={() => say("praise")}>
+          👏 Elogiar
+        </button>
+        <button className="btn small" disabled={!racing || !!said.push} title="Cobrar pelo rádio: anda ~0,15 s mais rápido por volta, mas erra mais e a moral cai" onClick={() => say("push")}>
+          📣 Cobrar
+        </button>
+        {talkMsg[c.driverId] && <span className="dim" style={{ fontSize: 12, flexBasis: "100%" }}>{talkMsg[c.driverId]}</span>}
+      </div>
+    );
+  }
+
   function order(driverId: string, patch: Partial<CarState>) {
     const cur = stRef.current;
     if (!cur) return;
@@ -625,10 +658,11 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
                             ))}
                           </div>
                           <div className="dim" style={{ fontSize: 12, margin: "6px 0" }}>
-                            Stint de {c.stint} voltas · {c.stops} paradas{c.repairs ? ` · ${c.repairs} reparo${c.repairs > 1 ? "s" : ""}` : ""} · próximo piloto: {nx.last}
+                            Stint de {c.stint} voltas · <StopsPill n={c.stops} /> {c.stops === 1 ? "parada" : "paradas"} · moral de {atw.last} {atw.morale}{c.repairs ? ` · ${c.repairs} reparo${c.repairs > 1 ? "s" : ""}` : ""} · próximo piloto: {nx.last}
                           </div>
                           <div className="row between wrap" style={{ gap: 8 }}>
                             <Seg label="Ritmo" value={c.mode} onChange={(v) => order(c.driverId, { mode: v })} options={[{ v: "poupar", l: "Poupar" }, { v: "normal", l: "Normal" }, { v: "atacar", l: "Atacar" }]} />
+                            <RadioTalk c={c} />
                             <div className="row wrap" style={{ gap: 4 }}>
                               <button className={"btn small" + (c.swapRequest ? " primary" : "")} disabled={!racing || c.crew!.length < 2} onClick={() => order(c.driverId, { swapRequest: !c.swapRequest })}>
                                 {c.swapRequest ? `Cancelar troca` : `Trocar para ${nx.last}`}
@@ -652,7 +686,7 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
                   return (
                     <div key={c.driverId} className="order-card">
                       <div className="row between">
-                        <b>{dd.first} {dd.last}</b>
+                        <b>{dd.first} {dd.last} <span className={"moral " + (dd.morale < 40 ? "bad" : dd.morale > 75 ? "good" : "muted")} title="Moral baixa aumenta erros e batidas">moral {dd.morale}</span></b>
                         <span className="pos-badge">{c.dnf ? "Fora" : `P${c.pos}`}</span>
                       </div>
                       {c.dnf ? (
@@ -660,12 +694,13 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
                       ) : (
                         <>
                           <div className="row between" style={{ fontSize: 14, margin: "6px 0" }}>
-                            <span className="row" style={{ gap: 6 }}><TyreDot c={c.tyre} /> {c.tyre} · {Math.round(c.tyreAge)} voltas</span>
+                            <span className="row" style={{ gap: 6 }}><TyreDot c={c.tyre} /> {c.tyre} · {Math.round(c.tyreAge)} voltas · <StopsPill n={c.stops} /> {c.stops === 1 ? "parada" : "paradas"}</span>
                             <span className={wear > 90 ? "bad" : wear > 70 ? "warn" : "muted"}>desgaste {wear}%</span>
                           </div>
                           <div className="wear"><i style={{ width: `${wear}%`, background: wear > 90 ? "var(--red)" : wear > 70 ? "var(--amber)" : "var(--green)" }} /></div>
                           <div className="row between wrap" style={{ gap: 8, marginTop: 8 }}>
                             <Seg label="Ritmo" value={c.mode} onChange={(v) => order(c.driverId, { mode: v })} options={[{ v: "poupar", l: "Poupar" }, { v: "normal", l: "Normal" }, { v: "atacar", l: "Atacar" }]} />
+                            <RadioTalk c={c} />
                             <div className="row" style={{ gap: 4 }}>
                               {c.pitRequest ? (
                                 <button className="btn small" onClick={() => order(c.driverId, { pitRequest: null })}>Cancelar box ({c.pitRequest})</button>
@@ -704,6 +739,39 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
                 </p>
               </section>
             )}
+            {stage === "done" && summary && (
+              <section className="panel press">
+                <h3>Zona mista <span className="muted">o que você diz à imprensa sobre seus pilotos</span></h3>
+                <div className="stack" style={{ gap: 8 }}>
+                  {Array.from(new Set(st.cars.filter((c) => c.player).flatMap((c) => c.crew || [c.driverId]))).map((id) => {
+                    const c = st.cars.find((x) => x.player && (x.crew || [x.driverId]).includes(id))!;
+                    const d = world.drivers[id];
+                    if (!d) return null;
+                    const pos = st.endurance ? classPos(st, c) : c.pos;
+                    const res = { pos: c.dnf ? 0 : pos, dnf: c.dnf || undefined, gained: c.dnf ? -5 : c.grid - pos };
+                    const talk = (k: "praise" | "criticize") => {
+                      const msg = act((w) => pressTalk(w, id, k, res));
+                      setPressDone((m) => ({ ...m, [id]: msg }));
+                    };
+                    return (
+                      <div key={id} className="row between wrap" style={{ gap: 8 }}>
+                        <span>
+                          <b>{d.first} {d.last}</b> <span className="dim">· {c.dnf ? `abandono (${c.dnf})` : `${pos}º, largou em ${c.grid}º`} · moral {d.morale} · reputação {d.reputation}</span>
+                        </span>
+                        {pressDone[id] ? (
+                          <span className="dim" style={{ fontSize: 13 }}>{pressDone[id]}</span>
+                        ) : (
+                          <span className="row" style={{ gap: 4 }}>
+                            <button className="btn small" onClick={() => talk("praise")} title="Sobe moral e reputação; vale mais depois de um bom resultado">Elogiar em público</button>
+                            <button className="btn small" onClick={() => talk("criticize")} title="Derruba moral e reputação. Moral baixa aumenta erros e batidas">Criticar em público</button>
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
             <section className="panel">
               <h3>Rádio e direção de prova</h3>
               <div className="log" aria-live="polite">
@@ -721,6 +789,7 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
               <span>{clock ? `Hora ${Math.min(Math.floor(clock.now) + 1, clock.total)} de ${clock.total}` : `Volta ${Math.min(st.lap, st.laps)} de ${st.laps}`}</span>
               {!st.finished && flagNow(st) !== "green" && <span className={"flagchip " + (flagNow(st) === "red" ? "red" : flagNow(st) === "slow" ? "orange" : "yellow")}>{FLAG_LABEL[flagNow(st)]}</span>}
               {st.fastest && <span className="fast">{name(st.fastest.driverId)} {fmtLap(st.fastest.time)}</span>}
+              <span className="dim" title="Paradas no box">Paradas</span>
             </div>
             {sorted.map((c) => {
               const t = world.teams[c.teamId];
@@ -752,6 +821,7 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
                   </span>
                   <span className={"num" + (fastest ? " fast" : "")} style={{ textAlign: "right" }}>{c.lastLap ? fmtLap(c.lastLap) : "—"}</span>
                   <TyreDot c={c.tyre} />
+                  <StopsPill n={c.stops} />
                 </div>
               );
             })}

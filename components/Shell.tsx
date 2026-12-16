@@ -6,6 +6,7 @@ import ShaderBackdrop from "./ShaderBackdrop";
 import MoneyTicker from "./MoneyTicker";
 import { cat, isWindow, weekLabel, VOTE_WEEK } from "@/game/data";
 import { freeSponsorSlots } from "@/game/market";
+import { TitleCelebration } from "./Celebrate";
 import { advanceWeek, answerFamily, answerPromotion, blockers, currentRace, nextRace, playerTeam, vote } from "@/game/season";
 import { isEndurance, seatsFor } from "@/game/data";
 import { useGame } from "./ctx";
@@ -74,6 +75,7 @@ export default function Shell({ screen, setScreen, onLogout, onReset, registerGo
   const nr = nextRace(world);
   const window = isWindow(world.week);
   const phaseLabel = window ? "Janela de negociações" : world.phase === "season" ? "Temporada" : world.phase === "preseason" ? "Pré-temporada" : "Fim de temporada";
+  const titles = (world.player.celebrations || []).filter((c) => c.kind === "driverTitle" || c.kind === "teamTitle");
   // patrocínios: ofertas que cabem numa vaga livre
   const freeSlots = freeSponsorSlots(world);
   const offersBadge = world.player.sponsorOffers.filter((o) => freeSlots[o.slot] > 0).length;
@@ -201,7 +203,8 @@ export default function Shell({ screen, setScreen, onLogout, onReset, registerGo
         </Modal>
       )}
 
-      {world.player.promotionOffer && (
+      {titles.length > 0 && <TitleCelebration items={titles} team={team} world={world} onClose={() => act((w) => { w.player.celebrations = (w.player.celebrations || []).filter((x) => x.kind !== "driverTitle" && x.kind !== "teamTitle"); })} />}
+      {!titles.length && world.player.promotionOffer && (
         <Modal label="Convite de promoção">
           <h2>Subir para a {cat(world.player.promotionOffer).name} ou ficar mais um ano?</h2>
           <p className="muted" style={{ marginTop: 8 }}>
@@ -218,7 +221,7 @@ export default function Shell({ screen, setScreen, onLogout, onReset, registerGo
         </Modal>
       )}
 
-      {!world.player.promotionOffer && world.player.familyOffer && (
+      {!titles.length && !world.player.promotionOffer && world.player.familyOffer && (
         <Modal label="Convite de outra modalidade">
           <h2>Convite da {cat(world.player.familyOffer).name}</h2>
           <p className="muted" style={{ marginTop: 8 }}>

@@ -372,6 +372,7 @@ export function releaseYouth(w: World, id: string) {
 
 // ——— Resultado de corrida ———
 export function applyRace(w: World, st: RaceState) {
+  const p0 = w.player;
   for (const inj of st.injuries || []) applyInjury(w, inj.driverId, inj.weeks, inj.what);
   const ev = w.calendar[st.eventIndex];
   const rows = raceRows(w, st);
@@ -454,6 +455,25 @@ export function applyRace(w: World, st: RaceState) {
   const wd = w.drivers[win.driverId];
   const track = w.tracks.find((t) => t.id === ev.trackId)!;
   const mine = counted.filter((r) => r.teamId === team.id);
+  // comemoração no painel: vitória ou pódio da equipe
+  {
+    const top = mine.filter((r) => r.pos >= 1).sort((a, b) => a.pos - b.pos)[0];
+    if (top && top.pos <= 3) {
+      const who = (top.crew || [top.driverId]).map((id) => w.drivers[id]).filter(Boolean);
+      const names = who.map((d) => `${d.first} ${d.last}`).join(", ");
+      const where = w.tracks.find((t) => t.id === ev.trackId)!.country;
+      const double = mine.filter((r) => r.pos >= 1 && r.pos <= 2).length === 2;
+      p0.celebrations = (p0.celebrations || []).filter((c) => c.kind !== "win" && c.kind !== "podium");
+      p0.celebrations.push({
+        id: `c${w.year}-${ev.round}`,
+        kind: top.pos === 1 ? "win" : "podium",
+        title: top.pos === 1 ? (double ? `Dobradinha em ${where}!` : `Vitória em ${where}!`) : `Pódio em ${where}`,
+        body: top.pos === 1 ? `${names} ${who.length > 1 ? "vencem" : "vence"} a etapa ${ev.round}.` : `${names} termina${who.length > 1 ? "m" : ""} em ${top.pos}º na etapa ${ev.round}.`,
+        driverIds: who.map((d) => d.id),
+        year: w.year,
+      });
+    }
+  }
   const best = mine.filter((r) => r.pos).sort((a, b) => a.pos - b.pos)[0];
   const crewName = (r: typeof win) => (r.crew ? r.crew.map((id) => w.drivers[id]?.last).join("/") : `${w.drivers[r.driverId].first} ${w.drivers[r.driverId].last}`);
   pushNews(
@@ -566,6 +586,14 @@ function seasonEnd(w: World, rng: RNG) {
     }
   }
   const champ = driverStandings(w, team.tier)[0];
+  {
+    const driverTitle = champ && (champ.teamId === team.id || (team.injured || []).includes(champ.id));
+    const teamTitle = pos === 1;
+    const cn = cat(team.tier).name;
+    if (driverTitle) p.celebrations = [...(p.celebrations || []), { id: `t${w.year}-d`, kind: "driverTitle", title: `${champ.first} ${champ.last} é campeão!`, body: `Título de pilotos da ${cn} ${w.year} com ${champ.season.points} pontos e ${champ.season.wins} vitórias.`, driverIds: [champ.id], year: w.year }];
+    if (teamTitle) p.celebrations = [...(p.celebrations || []), { id: `t${w.year}-t`, kind: "teamTitle", title: `${team.name} campeã de equipes!`, body: `Título de construtores da ${cn} ${w.year} com ${team.season.points} pontos.`, year: w.year }];
+    if (driverTitle) champ.morale = clamp(champ.morale + 10, 5, 100);
+  }
   pushNews(w, `Temporada encerrada: ${team.name} termina em ${ordinal(pos)}`, pos <= 3 ? "good" : "info", champ ? `Campeão de pilotos: ${champ.first} ${champ.last}.` : undefined);
   if (pos <= 3 && team.tier !== topTier(team.tier)) {
     p.promotionOffer = team.tier - 1;
@@ -771,4 +799,27 @@ export function answerFamily(w: World, accept: boolean) {
     familyOf(target) === "endurance" ? "Contrate o terceiro piloto na janela. Cada carro tem 3 pilotos que se revezam." : "Monopostos: dois carros, um piloto em cada.",
   );
   void baseTier;
+}
+
+// ——— conversa com a imprensa depois da corrida ———
+/** Elogiar ou criticar o piloto em público: mexe na moral e na reputação dele. */
+export function pressTalk(w: World, driverId: string, kind: "praise" | "criticize", result: { pos: number; dnf?: string; gained: number }): string {
+  const d = w.drivers[driverId];
+  if (!d) return "";
+  const good = !result.dnf && (result.pos <= 3 || result.gained >= 3);
+  const bad = !!result.dnf || result.gained <= -3;
+  if (kind === "praise") {
+    const m = good ? 7 : bad ? 2 : 4;
+    const r = good ? 2 : bad ? 0 : 1;
+    d.morale = clamp(d.morale + m, 5, 100);
+    d.reputation = clamp(d.reputation + r, 1, 99);
+    pushNews(w, `Chefe elogia ${d.first} ${d.last}`, "good", bad ? "A imprensa estranhou os elogios depois de um fim de semana ruim." : "Declarações na zona mista repercutem bem.");
+    return `${d.last}: moral +${m}${r ? `, reputação +${r}` : ""}.`;
+  }
+  const calm = d.traits.includes("Cabeça Fria");
+  const m = (good ? 12 : bad ? 4 : 7) * (calm ? 0.5 : 1);
+  d.morale = clamp(Math.round(d.morale - m), 5, 100);
+  d.reputation = clamp(d.reputation - 1, 1, 99);
+  pushNews(w, `Chefe critica ${d.first} ${d.last} em público`, "bad", good ? `${d.last} não engoliu: tinha feito uma boa corrida.` : "A cobrança pública pesa no ambiente da equipe.");
+  return `${d.last}: moral −${Math.round(m)}, reputação −1. Moral baixa aumenta erros e batidas.`;
 }

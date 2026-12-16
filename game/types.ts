@@ -264,6 +264,15 @@ export interface FinanceLine {
   amount: number;
 }
 
+export interface Celebration {
+  id: string;
+  kind: "win" | "podium" | "driverTitle" | "teamTitle";
+  title: string;
+  body: string;
+  driverIds?: string[];
+  year: number;
+}
+
 export interface Player {
   relations?: Record<string, number>; // relação entre pilotos da equipe (0–100), chave "idA|idB"
   teamId: string;
@@ -280,6 +289,7 @@ export interface Player {
   scoutPool: string[];
   finance: FinanceLine[];
   promotionOffer?: number | null;
+  celebrations?: Celebration[]; // vitórias e títulos a comemorar no painel
   familyOffer?: number | null; // convite para mudar de família (tier de destino)
   seasonsPlayed: number;
 }
