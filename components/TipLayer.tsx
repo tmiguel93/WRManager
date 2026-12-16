@@ -20,7 +20,20 @@ export default function TipLayer() {
       setTip({ text, x: r.left + r.width / 2, y: below ? r.bottom + 8 : r.top - 8, below });
     };
     const find = (t: EventTarget | null) => (t instanceof Element ? (t.closest("[data-tip]") as HTMLElement | null) : null);
+    let touch = false;
+    const down = (e: PointerEvent) => {
+      touch = e.pointerType === "touch" || e.pointerType === "pen";
+      const el = find(e.target);
+      // no toque: um toque abre a dica, outro toque (ou tocar fora) fecha
+      if (touch && el) {
+        if (el === current) hide();
+        else show(el);
+        return;
+      }
+      hide();
+    };
     const over = (e: Event) => {
+      if (touch && e.type === "pointerover") return;
       const el = find(e.target);
       if (el && el !== current) show(el);
       else if (!el && current) {
@@ -34,16 +47,17 @@ export default function TipLayer() {
     };
     document.addEventListener("pointerover", over);
     document.addEventListener("focusin", over);
-    document.addEventListener("focusout", hide);
-    document.addEventListener("pointerdown", hide);
+    const blur = () => { if (!touch) hide(); };
+    document.addEventListener("focusout", blur);
+    document.addEventListener("pointerdown", down);
     window.addEventListener("scroll", hide, true);
     const esc = (e: KeyboardEvent) => e.key === "Escape" && hide();
     document.addEventListener("keydown", esc);
     return () => {
       document.removeEventListener("pointerover", over);
       document.removeEventListener("focusin", over);
-      document.removeEventListener("focusout", hide);
-      document.removeEventListener("pointerdown", hide);
+      document.removeEventListener("focusout", blur);
+      document.removeEventListener("pointerdown", down);
       window.removeEventListener("scroll", hide, true);
       document.removeEventListener("keydown", esc);
     };

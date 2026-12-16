@@ -39,6 +39,35 @@ const NAV = [
   { id: "equipe", l: "Equipe" },
 ];
 
+const BNAV = [
+  { id: "painel", l: "Painel" },
+  { id: "pilotos", l: "Pilotos" },
+  { id: "mercado", l: "Mercado" },
+  { id: "patrocinios", l: "Patrocínio" },
+];
+
+/** Ícones simples de traço para o menu do celular. */
+function NavIcon({ id }: { id: string }) {
+  const d: Record<string, string> = {
+    painel: "M4 13h6V4H4zM14 20h6v-9h-6zM4 20h6v-4H4zM14 4v4h6V4z",
+    pilotos: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4 3.6-6 8-6s8 2 8 6",
+    mercado: "M10 17a7 7 0 1 1 0-14 7 7 0 0 1 0 14zM15 15l6 6",
+    patrocinios: "M3 7l9-4 9 4-9 4zM3 12l9 4 9-4M3 17l9 4 9-4",
+    carro: "M5 16h14l-2-6H7zM7 19a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM17 19a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z",
+    instalacoes: "M3 21V10l6 4V10l6 4V6l6 4v11z",
+    academy: "M2 9l10-5 10 5-10 5zM6 11v5c3 2 9 2 12 0v-5",
+    temporada: "M4 6h16v15H4zM4 10h16M9 3v5M15 3v5",
+    financas: "M12 3v18M17 7c-1-2-9-2-9 1.5S17 11 17 15s-8 3.5-10 1",
+    equipe: "M12 3l7 3v6c0 5-3.5 8-7 9-3.5-1-7-4-7-9V6z",
+    mais: "M5 12h.01M12 12h.01M19 12h.01",
+  };
+  return (
+    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth={id === "mais" ? 3.2 : 1.7} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={d[id] || d.mais} />
+    </svg>
+  );
+}
+
 export default function Shell({ screen, setScreen, onLogout, onReset, registerGo }: { screen: string; setScreen: (s: string) => void; onLogout: () => void; onReset: () => void; registerGo: (fn: (s: string) => void) => void }) {
   const { world, act, toast, saveState } = useGame();
   // lesionado sem substituto: não dá para abrir a corrida com um carro a menos
@@ -68,6 +97,7 @@ export default function Shell({ screen, setScreen, onLogout, onReset, registerGo
   const setRacing = (v: number | null) => run("race", () => setRacingRaw(v));
   const navRef = useRef<HTMLElement>(null);
   const [ind, setInd] = useState<{ top: number; h: number } | null>(null);
+  const [more, setMore] = useState(false);
   useLayoutEffect(() => {
     const el = navRef.current?.querySelector('[aria-current="page"]') as HTMLElement | null;
     if (el) setInd({ top: el.offsetTop, h: el.offsetHeight });
@@ -171,19 +201,19 @@ export default function Shell({ screen, setScreen, onLogout, onReset, registerGo
             Caixa
             <CashBox />
           </div>
-          <div className="kv">
+          <div className="kv next">
             Próxima etapa
             <b>{nr ? `${world.tracks.find((t) => t.id === nr.trackId)!.country} · ${weekLabel(nr.week)}` : "—"}</b>
           </div>
           <div className="spacer" />
           {raceIdx !== null ? (
-            <button className="btn primary big pulse" onClick={() => openRace(raceIdx)}>Ir para o fim de semana</button>
+            <button className="btn primary big pulse adv-week" onClick={() => openRace(raceIdx)}>Ir para o fim de semana</button>
           ) : (
             <>
-              <button className="btn" onClick={() => advance(true)} disabled={block.length > 0} title="Avança semanas até a próxima corrida ou decisão">
-                Avançar até o próximo evento
+              <button className="btn adv-event" onClick={() => advance(true)} disabled={block.length > 0} title="Avança semanas até a próxima corrida ou decisão">
+                <span className="long">Avançar até o próximo evento</span><span className="short">Até o evento</span>
               </button>
-              <button className="btn primary big" onClick={() => advance(false)}>Avançar semana</button>
+              <button className="btn primary big adv-week" onClick={() => advance(false)}>Avançar semana</button>
             </>
           )}
         </header>
@@ -202,6 +232,41 @@ export default function Shell({ screen, setScreen, onLogout, onReset, registerGo
           </div>
         </main>
       </div>
+
+      {/* celular: menu fixo embaixo, ao alcance do polegar */}
+      <nav className="bnav" aria-label="Seções (celular)">
+        {BNAV.map((n) => (
+          <button key={n.id} aria-current={screen === n.id && !more ? "page" : undefined} onClick={() => { setMore(false); go(n.id); }}>
+            <NavIcon id={n.id} />
+            <span>{n.l}</span>
+            {n.id === "patrocinios" && offersBadge > 0 && <i className="dot">{offersBadge}</i>}
+            {n.id === "pilotos" && team.driverIds.length < seatsFor(team.tier) && <i className="dot">{seatsFor(team.tier) - team.driverIds.length}</i>}
+          </button>
+        ))}
+        <button aria-expanded={more} aria-current={!BNAV.some((n) => n.id === screen) && !more ? "page" : undefined} onClick={() => setMore(!more)}>
+          <NavIcon id="mais" />
+          <span>Mais</span>
+        </button>
+      </nav>
+      {more && (
+        <div className="bsheet-wrap" onClick={() => setMore(false)}>
+          <div className="bsheet" role="dialog" aria-label="Mais seções" onClick={(e) => e.stopPropagation()}>
+            <div className="bsheet-grid">
+              {NAV.filter((n) => !BNAV.some((b) => b.id === n.id)).map((n) => (
+                <button key={n.id} aria-current={screen === n.id ? "page" : undefined} onClick={() => { setMore(false); go(n.id); }}>
+                  <NavIcon id={n.id} />
+                  {n.l}
+                </button>
+              ))}
+            </div>
+            <div className="bsheet-foot">
+              <span>{saveState === "salvo" ? "Salvo na nuvem" : saveState === "salvando" ? "Salvando…" : "Falha ao salvar"}</span>
+              <button className="btn small ghost" onClick={onLogout}>Sair</button>
+            </div>
+            <p className="credit"><a href="https://looneybits.itch.io/2d-race-cars" target="_blank" rel="noreferrer">Carros: looneybits</a> (2D Race Cars, CC0; <a href="https://looneybits.itch.io/2d-sport-cars" target="_blank" rel="noreferrer">2D Sport Cars</a>, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a>, recoloridos)</p>
+          </div>
+        </div>
+      )}
 
       {world.week === VOTE_WEEK && !world.rules.voted && (
         <Modal label="Votação do regulamento">

@@ -165,12 +165,39 @@ export default function RaceCanvas({
       zoomAt(e.deltaY < 0 ? 1.18 : 1 / 1.18, p.x, p.y);
     };
     let drag: { x: number; y: number } | null = null;
+    // dedos na tela: um dedo arrasta (com zoom), dois dedos fazem pinça
+    const touches = new Map<number, { x: number; y: number }>();
+    let pinch: { d: number } | null = null;
+    const dist = () => {
+      const [a, b] = [...touches.values()];
+      return Math.hypot(a.x - b.x, a.y - b.y);
+    };
     const onDown = (e: PointerEvent) => {
-      if (demo || user.z <= 1.01) return;
+      if (demo) return;
+      if (e.pointerType === "touch") {
+        touches.set(e.pointerId, devXY(e));
+        if (touches.size === 2) {
+          pinch = { d: dist() };
+          drag = null;
+          canvas.setPointerCapture(e.pointerId);
+          return;
+        }
+      }
+      if (user.z <= 1.01) return;
       drag = devXY(e);
       canvas.setPointerCapture(e.pointerId);
     };
     const onMove = (e: PointerEvent) => {
+      if (touches.has(e.pointerId)) touches.set(e.pointerId, devXY(e));
+      if (pinch && touches.size === 2) {
+        const d = dist();
+        if (pinch.d > 0 && d > 0) {
+          const [a, b] = [...touches.values()];
+          zoomAt(d / pinch.d, (a.x + b.x) / 2, (a.y + b.y) / 2);
+        }
+        pinch.d = d;
+        return;
+      }
       if (!drag) return;
       const p = devXY(e);
       user.x -= (p.x - drag.x) / (camS.S * user.z);
@@ -178,12 +205,17 @@ export default function RaceCanvas({
       clampUser();
       drag = p;
     };
-    const onUp = () => (drag = null);
+    const onUp = (e: PointerEvent) => {
+      touches.delete(e.pointerId);
+      if (touches.size < 2) pinch = null;
+      drag = null;
+    };
     const onDbl = () => api.current?.reset();
     canvas.addEventListener("wheel", onWheel, { passive: false });
     canvas.addEventListener("pointerdown", onDown);
     canvas.addEventListener("pointermove", onMove);
     canvas.addEventListener("pointerup", onUp);
+    canvas.addEventListener("pointercancel", onUp);
     canvas.addEventListener("dblclick", onDbl);
 
     // ——— feedback dos acontecimentos: placas no mapa (com zoom) e feed no canto ———
@@ -753,6 +785,7 @@ export default function RaceCanvas({
       ro.disconnect();
       canvas.removeEventListener("wheel", onWheel);
       canvas.removeEventListener("pointerdown", onDown);
+      canvas.removeEventListener("pointercancel", onUp);
       canvas.removeEventListener("pointermove", onMove);
       canvas.removeEventListener("pointerup", onUp);
       canvas.removeEventListener("dblclick", onDbl);
