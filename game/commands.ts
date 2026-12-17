@@ -23,6 +23,7 @@ import {
   answerFamily,
   answerPromotion,
   blockers,
+  currentRace,
   DEV_FOCUS,
   initWorld,
   pressTalk,
@@ -35,6 +36,7 @@ import {
   vote,
 } from "./season";
 import type { EmblemLayer } from "./emblem";
+import { practiceNext, practiceRun, type RunRequest } from "./weekend";
 import type { FacilityKey, InHousePart, World } from "./types";
 
 import { CommandError } from "./cmderror";
@@ -171,6 +173,18 @@ export const COMMANDS: Record<string, Handler> = {
     team(w).logo.layers = cleanLayers(a.layers);
   },
   finishRace: (w, a) => replayRace(w, a as RaceInput).summary,
+  practiceRun: (w, a) => {
+    const ei = int(a.eventIndex, 0, 99);
+    if (currentRace(w) !== ei) bad("Essa corrida não está marcada para agora.");
+    const r = practiceRun(w, ei, a.setup, a.runs as RunRequest[]);
+    if (typeof r === "string") bad(r);
+    return r;
+  },
+  practiceNext: (w, a) => {
+    const ei = int(a.eventIndex, 0, 99);
+    if (currentRace(w) !== ei) bad("Essa corrida não está marcada para agora.");
+    return practiceNext(w, ei, !!a.toQuali);
+  },
 };
 
 /** Executa um comando no mundo (navegador ou servidor). Lança CommandError se for inválido. */

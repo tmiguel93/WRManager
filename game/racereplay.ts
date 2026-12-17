@@ -1,18 +1,21 @@
 // Corrida oficial: a partir das escolhas do jogador (classificação, estratégia e ordens volta a volta),
 // refaz a corrida com o mesmo motor e a mesma semente. O navegador anima a corrida; o resultado que vale é este.
 import { applyRace, currentRace } from "./season";
-import { qualify, radioTalk, simulateWhole, startRace, stepLap, teamOrder, type RaceState, type TeamOrder } from "./sim";
+import { radioTalk, simulateWhole, startRace, stepLap, teamOrder, type RaceState, type TeamOrder } from "./sim";
+import { runQualifying, type EnduQPlan, type QChoices } from "./weekend";
 import type { Strategy, World } from "./types";
 
 export type Decision =
-  | { lap: number; kind: "order"; driverId: string; patch: { mode?: "atacar" | "normal" | "poupar"; pitRequest?: string | null; swapRequest?: boolean } }
+  | { lap: number; kind: "order"; driverId: string; patch: { mode?: "atacar" | "normal" | "poupar"; pitRequest?: string | null; swapRequest?: boolean; refuel?: number } }
   | { lap: number; kind: "radio"; carKey: string; talk: "praise" | "push" }
   | { lap: number; kind: "team"; order: TeamOrder };
 
 export interface RaceInput {
   eventIndex: number;
   sim?: boolean; // "simular sem assistir"
-  risk?: Record<string, number>;
+  risk?: Record<string, number>; // (versão antiga)
+  qc?: QChoices; // fórmula: escolhas de pneu, voltas e abordagem no Q1, Q2 e Q3
+  eq?: EnduQPlan; // endurance: quem classifica, saídas e combustível
   strat?: Record<string, Strategy>;
   decisions?: Decision[];
 }
@@ -34,6 +37,13 @@ function cleanStrategy(s: any): Strategy {
   };
   if (s.startDriver != null) out.startDriver = Number.isInteger(s.startDriver) && s.startDriver >= 0 && s.startDriver <= 2 ? s.startDriver : fail("Piloto inválido.");
   if (s.doubleStint != null) out.doubleStint = !!s.doubleStint;
+  if (s.plan != null) {
+    if (!Array.isArray(s.plan) || s.plan.length < 1 || s.plan.length > 3 || !s.plan.every((x: unknown) => x === "macio" || x === "médio" || x === "duro")) fail("Plano de paradas inválido.");
+    out.plan = s.plan.slice();
+  }
+  const frac = (v: unknown) => (typeof v === "number" && v >= 0.3 && v <= 1 ? v : fail("Combustível inválido."));
+  if (s.startFuel != null) out.startFuel = frac(s.startFuel);
+  if (s.refuel != null) out.refuel = frac(s.refuel);
   return out;
 }
 
@@ -45,6 +55,7 @@ function applyDecision(w: World, st: RaceState, d: Decision) {
     if (p.mode !== undefined) c.mode = ["atacar", "normal", "poupar"].includes(p.mode) ? p.mode : c.mode;
     if (p.pitRequest !== undefined) c.pitRequest = p.pitRequest === null || COMPOUNDS.includes(p.pitRequest) ? (p.pitRequest as any) : c.pitRequest;
     if (p.swapRequest !== undefined) c.swapRequest = !!p.swapRequest;
+    if (p.refuel !== undefined && typeof p.refuel === "number" && p.refuel >= 0.3 && p.refuel <= 1) c.refuel = p.refuel;
   } else if (d.kind === "radio") {
     const c = st.cars.find((x) => x.player && x.driverId === d.carKey);
     if (c && (d.talk === "praise" || d.talk === "push")) radioTalk(w, st, d.carKey, d.talk);
@@ -56,11 +67,10 @@ function applyDecision(w: World, st: RaceState, d: Decision) {
 /** Monta a corrida (antes da largada) exatamente como a tela faz. */
 export function raceStart(w: World, input: RaceInput): RaceState {
   if (input.sim) return simulateWhole(w, input.eventIndex, {});
-  const risk: Record<string, number> = {};
-  for (const [k, v] of Object.entries(input.risk || {})) risk[k] = v === 1 ? 1 : v === -0.6 ? -0.6 : 0;
   const strat: Record<string, Strategy> = {};
   for (const [k, v] of Object.entries(input.strat || {})) strat[k] = cleanStrategy(v);
-  return startRace(w, input.eventIndex, qualify(w, input.eventIndex, risk), strat);
+  const q = runQualifying(w, input.eventIndex, { ...(input.qc && typeof input.qc === "object" ? input.qc : {}), endu: input.eq } as unknown as QChoices);
+  return startRace(w, input.eventIndex, q.grid, strat, q.tyres);
 }
 
 /** Corre a prova inteira aplicando as ordens na volta em que foram dadas e grava o resultado oficial. */

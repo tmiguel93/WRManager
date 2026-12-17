@@ -395,6 +395,7 @@ export function releaseYouth(w: World, id: string) {
 // ——— Resultado de corrida ———
 export function applyRace(w: World, st: RaceState) {
   const p0 = w.player;
+  delete p0.weekend; // treinos e acerto valem só para esta etapa
   for (const inj of st.injuries || []) applyInjury(w, inj.driverId, inj.weeks, inj.what);
   const ev = w.calendar[st.eventIndex];
   const rows = raceRows(w, st);

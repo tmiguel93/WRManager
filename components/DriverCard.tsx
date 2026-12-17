@@ -1,4 +1,6 @@
 "use client";
+import { useState } from "react";
+import { DriverSheet } from "./DriverSheet";
 import { disciplineOf, offDiscipline, ovr, SKILLS } from "@/game/generate";
 import { money } from "@/game/market";
 import { payFee } from "@/game/paydrivers";
@@ -10,11 +12,25 @@ export function DriverCard({ d, team, showPotential = true, children, tier }: { 
   const style: any = team ? { "--c1": team.colors.primary, "--c2": team.colors.secondary } : { "--c1": "#4b5868", "--c2": "#95a3b5" };
   const lv = cat(tier ?? team?.tier ?? 10).driverLevel;
   const rarity = o >= lv[1] - 4 ? "gold" : o >= (lv[0] + lv[1]) / 2 ? "silver" : "bronze";
+  const [open, setOpen] = useState(false);
+  const openSheet = (e: React.SyntheticEvent) => {
+    if ((e.target as HTMLElement).closest("button, a, input, select, textarea, label")) return;
+    setOpen(true);
+  };
   return (
+    <>
     <article
-      className={"dcard " + rarity}
+      className={"dcard clickable " + rarity}
       style={style}
-      aria-label={`${d.first} ${d.last}, geral ${o}`}
+      aria-label={`${d.first} ${d.last}, geral ${o}. Clique para ver a ficha completa`}
+      tabIndex={0}
+      onClick={openSheet}
+      onKeyDown={(e) => {
+        if ((e.key === "Enter" || e.key === " ") && e.target === e.currentTarget) {
+          e.preventDefault();
+          setOpen(true);
+        }
+      }}
       onPointerMove={(e) => {
         const r = e.currentTarget.getBoundingClientRect();
         e.currentTarget.style.setProperty("--mx", `${((e.clientX - r.left) / r.width) * 100}%`);
@@ -57,5 +73,7 @@ export function DriverCard({ d, team, showPotential = true, children, tier }: { 
       </div>
       {children && <div style={{ padding: "0 12px 12px", position: "relative" }}>{children}</div>}
     </article>
+    {open && <DriverSheet d={d} team={team} onClose={() => setOpen(false)} />}
+    </>
   );
 }

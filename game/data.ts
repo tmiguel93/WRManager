@@ -107,7 +107,7 @@ export const SKILL_DESC: Record<SkillKey, string> = {
   consistency: "Regularidade volta a volta: menos erros, rodadas e acidentes.",
   tyre: "Trato com os pneus: faz o jogo durar mais voltas e cair menos no fim.",
   wet: "Rendimento com chuva ou pista molhada.",
-  feedback: "Retorno técnico: acelera e melhora o desenvolvimento das peças.",
+  feedback: "Retorno técnico: lê melhor o que falta no acerto nos treinos e acelera o desenvolvimento das peças.",
 };
 export const skillTip = (k: SkillKey) => `${SKILL_LABEL[k]} (${SKILL_SHORT[k]}): ${SKILL_DESC[k]}`;
 

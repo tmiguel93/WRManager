@@ -7,14 +7,16 @@ import { money } from "@/game/market";
 import { playerTeam } from "@/game/season";
 import type { Decision, RaceInput } from "@/game/racereplay";
 import { canonicalClone } from "@/game/hash";
-import { radioTalk, bestCompound, classPos, COMPOUND, FLAG_LABEL, flagNow, forecast, fmtLap, gripFactor, isNeutral, isSlick, nextDriver, qualify, raceClock, relationOf, simulateWhole, startRace, stepLap, teamOrder, teamOrderBlock, trackState, tyreLife, type CarState, type Compound, type Flag, type RaceState, type TeamOrder } from "@/game/sim";
+import { FUEL_FRACTIONS, sessionName, weekendFor, type EnduQPlan, type QChoices, type QualiOutcome } from "@/game/weekend";
+import { PracticeStage, QualiEndurance, QualiFormula, TyreChip } from "./Weekend";
+import { mandatoryDone, radioTalk, bestCompound, classPos, COMPOUND, FLAG_LABEL, flagNow, forecast, fmtLap, gripFactor, isNeutral, isSlick, nextDriver, qualify, raceClock, relationOf, simulateWhole, startRace, stepLap, teamOrder, teamOrderBlock, trackState, tyreLife, type CarState, type Compound, type Flag, type RaceState, type TeamOrder } from "@/game/sim";
 import type { Strategy, World } from "@/game/types";
 import { useGame } from "./ctx";
 import RaceCanvas, { type RaceView } from "./RaceCanvas";
 import TrackCanvas from "./TrackCanvas";
 import { Nat, Seg, TeamLogo } from "./ui";
 
-type Stage = "briefing" | "quali" | "strategy" | "race" | "done";
+type Stage = "briefing" | "practice" | "quali" | "grid" | "strategy" | "race" | "done";
 // 1× = 1,5× o tempo real (fórmula); no endurance 1× cabe em 45 min a 2 h, conforme a categoria
 const SPEED_MULT = { "1": 1.5, "2": 3, "4": 6 } as const;
 type Speed = keyof typeof SPEED_MULT;
@@ -160,8 +162,11 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
   const ccat = cat(team.tier);
   // no endurance um carro, identificado pelo primeiro piloto da tripulação
   const units = endu ? mine.slice(0, 1) : mine;
-  const [stage, setStage] = useState<Stage>("briefing");
-  const [risk, setRisk] = useState<Record<string, "seguro" | "normal" | "ataque">>({});
+  const wk = weekendFor(world, eventIndex);
+  const [stage, setStage] = useState<Stage>(() => (wk?.phase === "quali" ? "quali" : "briefing"));
+  const [qOut, setQOut] = useState<QualiOutcome | null>(null);
+  const qcUsed = useRef<QChoices>({});
+  const eqUsed = useRef<EnduQPlan | undefined>(undefined);
   const [quali, setQuali] = useState<{ driverId: string; time: number }[]>([]);
   const [strat, setStrat] = useState<Record<string, Strategy>>(() => {
     const o: Record<string, Strategy> = {};
@@ -183,7 +188,6 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
   // e o resultado oficial é o dele.
   const raceWorld = useRef<World | null>(null);
   const decisions = useRef<Decision[]>([]);
-  const riskUsed = useRef<Record<string, number>>({});
   const stratUsed = useRef<Record<string, Strategy>>({});
   const rworld = raceWorld.current ?? world;
   const note = (d: Decision) => decisions.current.push(d);
@@ -319,19 +323,27 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
     return () => timers.forEach(clearTimeout);
   }, [stage, racing]);
 
-  function runQuali() {
-    const r: Record<string, number> = {};
-    for (const dd of mine) r[dd.id] = risk[dd.id] === "seguro" ? -0.6 : risk[dd.id] === "ataque" ? 1 : 0;
-    riskUsed.current = r;
-    setQuali(qualify(canonicalClone(world), eventIndex, r));
-    setStage("quali");
+  // fim da classificação: grid, pneus do parc fermé e plano de paradas padrão
+  function qualiDone(q: QualiOutcome) {
+    setQOut(q);
+    setQuali(q.grid);
+    if (!endu) {
+      const o = { ...strat };
+      for (const d of mine) {
+        const t = q.tyres[d.id]?.tyre;
+        const start = t === "macio" || t === "médio" || t === "duro" ? t : "médio";
+        o[d.id] = { ...o[d.id], startTyre: start, stops: 1, plan: [start === "duro" ? "médio" : "duro"] };
+      }
+      setStrat(o);
+      setStage("strategy");
+    } else setStage("grid");
   }
 
   function go() {
     raceWorld.current = canonicalClone(world);
     decisions.current = [];
     stratUsed.current = structuredClone(strat);
-    const s = startRace(raceWorld.current, eventIndex, quali, strat);
+    const s = startRace(raceWorld.current, eventIndex, quali, strat, qOut?.tyres ?? {});
     stRef.current = s;
     view.current.st = s;
     view.current.lights = true;
@@ -341,7 +353,7 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
 
   function finish(state: RaceState, sim = false) {
     const before = world.player.money;
-    const input: RaceInput = sim ? { eventIndex, sim: true } : { eventIndex, risk: riskUsed.current, strat: stratUsed.current, decisions: decisions.current };
+    const input: RaceInput = sim ? { eventIndex, sim: true } : { eventIndex, qc: qcUsed.current, eq: eqUsed.current, strat: stratUsed.current, decisions: decisions.current };
     const res = act<{ moneyBefore: number; moneyAfter: number } | undefined>("finishRace", input as unknown as Record<string, unknown>);
     const after = res ? res.moneyAfter : before;
     const podium = state.cars.some((c) => c.player && !c.dnf && (state.endurance ? classPos(state, c) : c.pos) <= 3);
@@ -390,10 +402,11 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
     if (!cur) return;
     const c = cur.cars.find((x) => x.driverId === driverId);
     if (!c) return;
-    const clean: { mode?: CarState["mode"]; pitRequest?: Compound | null; swapRequest?: boolean } = {};
+    const clean: { mode?: CarState["mode"]; pitRequest?: Compound | null; swapRequest?: boolean; refuel?: number } = {};
     if ("mode" in patch) clean.mode = patch.mode;
     if ("pitRequest" in patch) clean.pitRequest = patch.pitRequest ?? null;
     if ("swapRequest" in patch) clean.swapRequest = !!patch.swapRequest;
+    if ("refuel" in patch && typeof patch.refuel === "number") clean.refuel = patch.refuel;
     note({ lap: cur.lap, kind: "order", driverId, patch: clean });
     Object.assign(c, clean);
     setSt({ ...cur });
@@ -434,7 +447,11 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
         {stage !== "done" && stage !== "race" && <button className="btn ghost" onClick={onClose}>Fechar</button>}
       </header>
 
-      {(stage === "briefing" || stage === "quali" || stage === "strategy") && (
+      {stage === "practice" && <PracticeStage eventIndex={eventIndex} endu={endu} mine={mine} onQuali={() => setStage("quali")} />}
+      {stage === "quali" && !endu && <QualiFormula eventIndex={eventIndex} mine={mine} onDone={(q, qc) => { qcUsed.current = qc; qualiDone(q); }} />}
+      {stage === "quali" && endu && <QualiEndurance eventIndex={eventIndex} mine={mine} onDone={(q, eq) => { eqUsed.current = eq; qualiDone(q); }} />}
+
+      {(stage === "briefing" || stage === "grid" || stage === "strategy") && (
         <div className="race-body">
           <section className="trackbox">
             <TrackCanvas track={trackMemo} wet={fc.wet} label={`Traçado de ${track.name}`} />
@@ -449,20 +466,24 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
             <section className="orders">
               <LineupCard eventIndex={eventIndex} />
               <div className="order-card">
-                <h3>Classificação</h3>
-                <p className="muted" style={{ fontSize: 14 }}>{endu ? "O piloto mais rápido da tripulação faz a volta. Ataque rende décimos, mas aumenta a chance de errar." : "Ataque rende décimos, mas aumenta a chance de errar a volta rápida."}</p>
-                {units.map((dd) => (
-                  <div key={dd.id} className="row between" style={{ marginTop: 10 }}>
-                    <span>{endu ? <>Carro de <b>{mine.map((m) => m.last).join(" / ")}</b></> : <>{dd.first} <b>{dd.last}</b></>}</span>
-                    <Seg label={`Abordagem de ${dd.last}`} value={risk[dd.id] || "normal"} onChange={(v) => setRisk({ ...risk, [dd.id]: v })} options={[{ v: "seguro", l: "Seguro" }, { v: "normal", l: "Normal" }, { v: "ataque", l: "Ataque" }]} />
-                  </div>
-                ))}
-                <button className="btn primary big" style={{ width: "100%", marginTop: 16 }} onClick={runQuali}>Disputar a classificação</button>
+                <h3>Fim de semana</h3>
+                <p className="muted" style={{ fontSize: 14 }}>
+                  {endu
+                    ? "Sessão adaptativa de 30 minutos para acertar o carro, classificação de 1 hora com todos na pista e depois a corrida. Combustível e pneus são escolhas suas."
+                    : "Três treinos livres para acertar o carro pelo que o piloto sente, classificação em Q1, Q2 e Q3, e corrida com parada obrigatória usando dois compostos."}
+                </p>
+                {wk && wk.runs.length > 0 && <p className="dim" style={{ fontSize: 13 }}>{wk.runs.length} saída{wk.runs.length > 1 ? "s" : ""} feita{wk.runs.length > 1 ? "s" : ""} até agora.</p>}
+                <button className="btn primary big" style={{ width: "100%", marginTop: 12 }} onClick={() => setStage("practice")}>
+                  {wk && (wk.session > 0 || wk.runs.length) ? `Continuar: ${sessionName(endu, wk.session)}` : `Começar: ${sessionName(endu, 0)}`}
+                </button>
+                <button className="btn ghost" style={{ width: "100%", marginTop: 8 }} onClick={() => { act("practiceNext", { eventIndex, toQuali: true }); setStage("quali"); }}>
+                  Pular os treinos (o engenheiro acerta o carro)
+                </button>
               </div>
             </section>
           )}
 
-          {stage === "quali" && (
+          {stage === "grid" && (
             <section className="panel scroll">
               <QualiReport world={world} quali={quali} endu={endu} />
               <h3 style={{ marginTop: 14 }}>Grid de largada</h3>
@@ -517,6 +538,14 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
                       </div>
                     )}
                     <div className="row between" style={{ marginTop: 8 }}>
+                      <span className="muted">Combustível na largada</span>
+                      <Seg label="Combustível na largada" value={String(s.startFuel ?? 1)} onChange={(v) => setStrat({ ...strat, [dd.id]: { ...s, startFuel: Number(v) } })} options={FUEL_FRACTIONS.map((f) => ({ v: String(f), l: f === 1 ? "Cheio" : f === 0.75 ? "3/4" : "Meio" }))} />
+                    </div>
+                    <div className="row between" style={{ marginTop: 8 }}>
+                      <span className="muted">Cada reabastecimento</span>
+                      <Seg label="Reabastecimento" value={String(s.refuel ?? 1)} onChange={(v) => setStrat({ ...strat, [dd.id]: { ...s, refuel: Number(v) } })} options={FUEL_FRACTIONS.map((f) => ({ v: String(f), l: f === 1 ? "Tanque cheio" : f === 0.75 ? "3/4" : "Meio" }))} />
+                    </div>
+                    <div className="row between" style={{ marginTop: 8 }}>
                       <span className="muted">Pneus</span>
                       <Seg label="Uso de pneus" value={s.doubleStint ? "2" : "1"} onChange={(v) => setStrat({ ...strat, [dd.id]: { ...s, doubleStint: v === "2" } })} options={[{ v: "1", l: "Troca a cada parada" }, { v: "2", l: "Duplo stint" }]} />
                     </div>
@@ -525,7 +554,7 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
                       <Seg label="Ritmo" value={s.pace} onChange={(v) => setStrat({ ...strat, [dd.id]: { ...s, pace: v } })} options={[{ v: "poupar", l: "Poupar" }, { v: "normal", l: "Normal" }, { v: "atacar", l: "Atacar" }]} />
                     </div>
                     <p className="dim" style={{ fontSize: 13, marginTop: 10 }}>
-                      O tanque dura cerca de {stint} voltas. Cada piloto faz até dois stints seguidos; o cansaço aumenta erros e tempo de volta. Duplo stint economiza uns 12 s por parada, mas o pneu cai mais no fim.
+                      O tanque cheio dura cerca de {stint} voltas e pesa: carro leve anda mais rápido, mas para mais vezes. Cada piloto faz até dois stints seguidos; o cansaço aumenta erros e tempo de volta. Duplo stint economiza uns 12 s por parada, mas o pneu cai mais no fim.
                     </p>
                   </div>
                 );
@@ -547,13 +576,30 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
                     ) : (
                       <>
                         <div className="row between" style={{ marginTop: 8 }}>
-                          <span className="muted">Pneu de largada</span>
-                          <Seg label="Pneu de largada" value={s.startTyre} onChange={(v) => setStrat({ ...strat, [dd.id]: { ...s, startTyre: v } })} options={[{ v: "macio", l: "Macio" }, { v: "médio", l: "Médio" }, { v: "duro", l: "Duro" }]} />
+                          <span className="muted">Pneu de largada (parc fermé)</span>
+                          <span className="row" style={{ gap: 6 }}><TyreChip c={s.startTyre} wear={qOut?.tyres[dd.id]?.wear ?? 0} /> {s.startTyre}</span>
                         </div>
                         <div className="row between" style={{ marginTop: 8 }}>
-                          <span className="muted">Paradas planejadas</span>
-                          <Seg label="Paradas" value={String(s.stops) as "0" | "1" | "2"} onChange={(v) => setStrat({ ...strat, [dd.id]: { ...s, stops: Number(v) } })} options={[{ v: "0", l: "Nenhuma" }, { v: "1", l: "Uma" }, { v: "2", l: "Duas" }]} />
+                          <span className="muted">Paradas</span>
+                          <Seg
+                            label="Paradas"
+                            value={String(s.plan?.length ?? 1) as "1" | "2" | "3"}
+                            onChange={(v) => {
+                              const n = Number(v);
+                              const cur = s.plan ?? [];
+                              const plan = Array.from({ length: n }, (_, i) => cur[i] ?? (i % 2 ? "macio" : s.startTyre === "duro" ? "médio" : "duro"));
+                              setStrat({ ...strat, [dd.id]: { ...s, stops: n, plan } });
+                            }}
+                            options={[{ v: "1", l: "Uma" }, { v: "2", l: "Duas" }, { v: "3", l: "Três" }]}
+                          />
                         </div>
+                        {(s.plan ?? []).map((cp, i) => (
+                          <div key={i} className="row between" style={{ marginTop: 6 }}>
+                            <span className="muted">{i + 1}ª parada</span>
+                            <Seg label={`Pneu da ${i + 1}ª parada`} value={cp} onChange={(v) => { const plan = (s.plan ?? []).slice(); plan[i] = v; setStrat({ ...strat, [dd.id]: { ...s, plan } }); }} options={[{ v: "macio", l: "Macio" }, { v: "médio", l: "Médio" }, { v: "duro", l: "Duro" }]} />
+                          </div>
+                        ))}
+                        {new Set([s.startTyre, ...(s.plan ?? [])]).size < 2 && <p className="bad" style={{ fontSize: 13, marginTop: 6 }}>Use pelo menos dois compostos diferentes, ou ele será desclassificado.</p>}
                       </>
                     )}
                     <div className="row between" style={{ marginTop: 8 }}>
@@ -696,6 +742,7 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
                           </div>
                           <div className="row between wrap" style={{ gap: 8 }}>
                             <Seg label="Ritmo" value={c.mode} onChange={(v) => order(c.driverId, { mode: v })} options={[{ v: "poupar", l: "Poupar" }, { v: "normal", l: "Normal" }, { v: "atacar", l: "Atacar" }]} />
+                            <Seg label="Reabastecer até" value={String(c.refuel ?? 1)} onChange={(v) => order(c.driverId, { refuel: Number(v) })} options={FUEL_FRACTIONS.map((f) => ({ v: String(f), l: f === 1 ? "Cheio" : f === 0.75 ? "3/4" : "Meio" }))} />
                             <RadioTalk c={c} />
                             <div className="row wrap" style={{ gap: 4 }}>
                               <button className={"btn small" + (c.swapRequest ? " primary" : "")} disabled={!racing || c.crew!.length < 2} onClick={() => order(c.driverId, { swapRequest: !c.swapRequest })}>
@@ -728,7 +775,7 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
                       ) : (
                         <>
                           <div className="row between" style={{ fontSize: 14, margin: "6px 0" }}>
-                            <span className="row" style={{ gap: 6 }}><TyreDot c={c.tyre} /> {c.tyre} · {Math.round(c.tyreAge)} voltas · <StopsPill n={c.stops} /> {c.stops === 1 ? "parada" : "paradas"}</span>
+                            <span className="row" style={{ gap: 6 }}><TyreDot c={c.tyre} /> {c.tyre} · {Math.round(c.tyreAge)} voltas · <StopsPill n={c.stops} /> {c.stops === 1 ? "parada" : "paradas"} · {mandatoryDone(c) ? <span className="good">obrigatória feita</span> : <span className="warn">obrigatória pendente</span>}</span>
                             <span className={wear > 90 ? "bad" : wear > 70 ? "warn" : "muted"}>desgaste {wear}%</span>
                           </div>
                           <div className="wear"><i style={{ width: `${wear}%`, background: wear > 90 ? "var(--red)" : wear > 70 ? "var(--amber)" : "var(--green)" }} /></div>

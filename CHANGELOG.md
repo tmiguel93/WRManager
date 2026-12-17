@@ -3,6 +3,16 @@
 Cada versão nova entra no topo. A automação do repositório posta a versão do topo no Discord quando ela é publicada.
 Formato de cada entrada: `## versão — data — título`, seguido de tópicos começando com `- `.
 
+## 0.14.0 — 17/12/2026 — Fim de semana de verdade
+- Fórmula: três treinos livres antes da classificação. Você mexe em 5 ajustes do carro (asa, suspensão, altura, marchas e balanço de freio) e o piloto diz no rádio o que sentiu. A pista não vem com o acerto pronto.
+- Cada piloto tem seu estilo de acerto e seu nível de feedback. Piloto com pouco feedback pode ler errado e piorar o carro. O acerto vale de 0% a 100% e muda o tempo de volta na classificação e na corrida.
+- Classificação em Q1, Q2 e Q3 com eliminação. Você escolhe pneu, voltas lançadas e abordagem em cada sessão.
+- Parc fermé: o piloto larga com o pneu da última sessão que disputou, já gasto pelas voltas que deu nele.
+- Parada obrigatória em todas as categorias de fórmula: na pista seca é preciso usar dois compostos diferentes, ou o piloto é desclassificado. Você monta o plano de paradas pneu por pneu.
+- Endurance: sessão adaptativa de 30 minutos (mande um, dois ou os três pilotos; quem tem mais feedback lê melhor o carro) e classificação de 1 hora com todos na pista, volta de aquecimento e combustível escolhido por saída.
+- Endurance: o combustível agora pesa. Escolha quanto colocar na largada e em cada reabastecimento, e mude isso durante a corrida.
+- Clique no card de qualquer piloto para abrir a ficha completa: gráfico de atributos em hexágono, números da carreira, estilo de acerto, características e contrato.
+
 ## 0.13.0 — 17/12/2026 — O servidor manda no jogo
 - Toda ação do jogo agora é executada pelo servidor: contratar, negociar, avançar semana, desenvolver o carro, patrocínios, dilemas e o resto. O navegador só diz o que você fez.
 - O save não vem mais do navegador. Mexer no jogo pelo console do navegador não muda nada no jogo salvo.

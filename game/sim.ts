@@ -3,6 +3,7 @@ import { BASE_WEIGHTS, cat, isEndurance, OFF_DISCIPLINE, POINTS, TRACK_KIND_WEIG
 import { lapsFor, offDiscipline, ovr } from "./generate";
 import { getMods } from "./mods";
 import type { Driver, PartKey, RaceResultRow, Strategy, Team, Track, World } from "./types";
+import { runQualifying, setupLossFor } from "./weekend";
 
 export type Compound = "macio" | "médio" | "duro" | "inter" | "chuva";
 export const COMPOUND: Record<Compound, { delta: number; life: number; color: string; short: string }> = {
@@ -82,6 +83,10 @@ export interface CarState {
   talk?: { praise?: boolean; push?: boolean }; // rádio do chefe nesta corrida
   errMul?: number; // efeito do rádio sobre os erros
   paceBonus?: number; // segundos por volta (cobrança)
+  setupLoss?: number; // segundos por volta perdidos pelo acerto (fórmula)
+  setupLossBy?: Record<string, number>; // endurance: por piloto (cada um tem seu estilo)
+  used?: Compound[]; // compostos usados (parada obrigatória)
+  refuel?: number; // endurance: fração do tanque em cada reabastecimento
   holdBehind?: string; // ordem de equipe: não atacar este piloto
   swapWith?: string; // ordem de equipe: deixar este piloto passar
 }
@@ -283,6 +288,7 @@ export function startRace(
   eventIndex: number,
   quali: { driverId: string; time: number }[],
   strategies: Record<string, Strategy>,
+  qtyres: Record<string, { tyre: Compound; wear: number }> = {},
 ): RaceState {
   const ev = world.calendar[eventIndex];
   const track = world.tracks.find((t) => t.id === ev.trackId)!;
@@ -321,19 +327,25 @@ export function startRace(
     let plan: Compound[];
     let tyre: Compound;
     let mode: CarState["mode"] = "normal";
+    // parc fermé: larga com o pneu (e o desgaste) da classificação
+    const qt = qtyres[d.id];
+    let tyreAge = 0;
     if (fc.wet) {
       tyre = bestCompound(startRain);
       plan = [];
     } else if (t.isPlayer && strategies[d.id]) {
       const s = strategies[d.id];
-      tyre = s.startTyre;
+      tyre = qt && isSlick(qt.tyre) ? qt.tyre : s.startTyre;
+      tyreAge = qt ? qt.wear : 0;
       mode = s.pace;
-      plan = s.stops >= 2 ? ["médio", "macio"] : s.stops === 1 ? [s.startTyre === "duro" ? "médio" : "duro"] : [];
+      plan = s.plan?.length ? s.plan.slice(0, 3) : s.stops >= 2 ? ["médio", "macio"] : [tyre === "duro" ? "médio" : "duro"];
     } else {
+      // IA: pelo menos uma parada, com um composto diferente do de largada (regra da parada obrigatória)
       const lifeM = tyreLife("médio", track, world, d, false);
-      const stops = laps / lifeM > 1.7 ? 2 : laps / lifeM > 0.85 ? 1 : 0;
-      tyre = rng.pick(stops === 2 ? (["macio", "médio"] as Compound[]) : (["médio", "médio", "macio", "duro"] as Compound[]));
-      plan = stops === 2 ? ["médio", "macio"] : stops === 1 ? [tyre === "duro" ? "médio" : "duro"] : [];
+      const stops = laps / lifeM > 1.7 ? 2 : 1;
+      tyre = qt && isSlick(qt.tyre) ? qt.tyre : rng.pick(stops === 2 ? (["macio", "médio"] as Compound[]) : (["médio", "médio", "macio", "duro"] as Compound[]));
+      tyreAge = qt ? qt.wear : 0;
+      plan = stops === 2 ? (tyre === "macio" ? ["médio", "duro"] : ["duro", "macio"]) : [tyre === "duro" ? "médio" : "duro"];
     }
     return {
       driverId: d.id,
@@ -345,7 +357,9 @@ export function startRace(
       lastLap: 0,
       best: 0,
       tyre,
-      tyreAge: 0,
+      tyreAge,
+      used: [tyre],
+      setupLoss: setupLossFor(world, eventIndex, d, base),
       stops: 0,
       plan,
       pitLaps: [],
@@ -758,6 +772,7 @@ export function stepLap(world: World, st: RaceState): RaceState {
       }
       t += c.mode === "atacar" ? -0.32 : c.mode === "poupar" ? 0.42 : 0;
       t -= c.paceBonus ?? 0;
+      t += c.setupLoss ?? 0;
       let sd = 0.22 + (100 - d.skills.consistency) / 220 + (c.mode === "atacar" ? 0.08 : 0);
       if (c.player) sd *= 1 - mods.morale / 200;
       t += rng.gauss(0, sd);
@@ -836,6 +851,7 @@ export function stepLap(world: World, st: RaceState): RaceState {
         if (c.plan.length) c.plan.shift();
         c.tyre = nt;
         c.tyreAge = 0;
+        (c.used ??= []).push(nt);
         if (c.player) st.log.push({ lap: lapNo, text: `${name(c.driverId)} troca para pneus ${nt} durante a bandeira vermelha.`, tone: "info", driverId: c.driverId, kind: "pit" });
       }
     } else if (c.pitRequest) {
@@ -852,7 +868,9 @@ export function stepLap(world: World, st: RaceState): RaceState {
       const wornOut = c.tyreAge >= life * 0.92;
       // sob SC/VSC a parada fica barata: quem está perto da janela aproveita
       const cheap = (flag === "sc" || flag === "vsc") && c.plan.length > 0 && c.tyreAge >= life * 0.45 && remaining > 3;
-      if (c.plan.length && (cheap || wornOut || (c.plan.length === 1 && c.tyreAge >= life * 0.75 && remaining < life * 1.1))) {
+      // parada obrigatória ainda não feita: o engenheiro chama antes que acabe a corrida
+      const mustStop = c.plan.length > 0 && !mandatoryDone(c) && w < 0.18 && remaining <= Math.max(3, Math.round(st.laps * (c.player ? 0.3 : 0.22 + ((c.grid * 37) % 29) / 100)));
+      if (c.plan.length && (cheap || wornOut || mustStop || (c.plan.length === 1 && c.tyreAge >= life * 0.75 && remaining < life * 1.1))) {
         if (remaining > 2) {
           pitNow = true;
           next = c.plan.shift()!;
@@ -889,6 +907,7 @@ export function stepLap(world: World, st: RaceState): RaceState {
       fx(st, { lap: lapNo, kind: "pit", a: c.driverId, text: `${stop.toFixed(1)} s` });
       c.tyre = next;
       c.tyreAge = 0;
+      (c.used ??= []).push(next);
       c.stops += 1;
       c.pitLaps.push(lapNo);
       if (c.player)
@@ -1007,6 +1026,13 @@ export function stepLap(world: World, st: RaceState): RaceState {
   if (lapNo >= st.laps) {
     st.finished = true;
     applyLeftoverPenalties(st);
+    // parada obrigatória: na pista seca, todo carro precisa usar dois compostos de pneu seco
+    for (const c of st.cars) {
+      if (c.dnf || mandatoryDone(c)) continue;
+      c.dnf = "Desclassificado";
+      c.dnfLap = lapNo;
+      st.log.push({ lap: lapNo, text: `${name(c.driverId)} desclassificado: não cumpriu a parada obrigatória com dois compostos.`, tone: c.player ? "bad" : "pen", driverId: c.driverId, kind: "pen" });
+    }
     st.cars.filter((c) => c.dnf).forEach((c, i, arr) => (c.pos = st.cars.length - arr.length + i + 1));
     const win = st.cars.find((c) => c.pos === 1 && !c.dnf);
     const under = flagNow(st, lapNo);
@@ -1015,6 +1041,13 @@ export function stepLap(world: World, st: RaceState): RaceState {
   }
   st.rngState = rng.s;
   return st;
+}
+
+/** Cumpriu a regra dos dois compostos? (quem usou pneu de chuva ou intermediário está liberado) */
+export function mandatoryDone(c: CarState) {
+  const used = c.used ?? [c.tyre];
+  if (used.some((x) => !isSlick(x))) return true;
+  return new Set(used).size >= 2;
 }
 
 export function fmtLap(t: number) {
@@ -1047,8 +1080,8 @@ export function raceRows(world: World, st: RaceState): RaceResultRow[] {
 
 // Corrida instantânea (simular sem assistir)
 export function simulateWhole(world: World, eventIndex: number, strategies: Record<string, Strategy>) {
-  const q = qualify(world, eventIndex);
-  const st = startRace(world, eventIndex, q, strategies);
+  const q = runQualifying(world, eventIndex, {});
+  const st = startRace(world, eventIndex, q.grid, strategies, q.tyres);
   while (!st.finished) stepLap(world, st);
   return st;
 }
@@ -1081,6 +1114,9 @@ function startEndurance(
     const s = t.isPlayer ? strategies[crew[0]] : undefined;
     const startIdx = s?.startDriver != null && crew[s.startDriver] ? s.startDriver : 0;
     const stintLaps = stintLapsFor(base);
+    const setupLossBy: Record<string, number> = {};
+    for (const id of crew) setupLossBy[id] = setupLossFor(world, eventIndex, world.drivers[id], base);
+    const startFuel = s?.startFuel != null ? clamp(s.startFuel, 0.3, 1) : 1;
     let perf = carRating(t, weights) * 0.55;
     if (t.isPlayer) perf += mods.peak * 100 + mods.morale * 0.05;
     const fatigue: Record<string, number> = {};
@@ -1116,8 +1152,10 @@ function startEndurance(
       fatigue,
       driven,
       stint: 0,
-      fuel: stintLaps,
+      fuel: stintLaps * startFuel,
       stintLaps,
+      setupLossBy,
+      refuel: s?.refuel != null ? clamp(s.refuel, 0.3, 1) : 1,
       doubleStint: t.isPlayer ? !!s?.doubleStint : rng.chance(0.5),
       repairs: 0,
     });
@@ -1185,6 +1223,9 @@ function stepEndurance(world: World, st: RaceState): RaceState {
       t += (isSlick(c.tyre) ? COMPOUND[c.tyre].delta * 0.6 * (1 - w) : 0) + degTime(c.tyreAge, life) * (c.base! / 90) * (c.doubleStint ? 0.8 : 1);
       t += c.mode === "atacar" ? -0.32 : c.mode === "poupar" ? 0.42 : 0;
       t -= c.paceBonus ?? 0;
+      t += c.setupLossBy?.[id] ?? 0;
+      // tanque cheio pesa: até ~0,4 s por volta (em volta de 90 s)
+      t += clamp((c.fuel ?? 0) / (c.stintLaps || 1), 0, 1) * 0.4 * (c.base! / 90);
       t += rng.gauss(0, 0.3 + (100 - d.skills.consistency) / 200 + fat * 0.4);
       // tráfego: carros mais lentos e mais rápidos na mesma pista
       t += rng.range(0, 0.9) * Math.min(1.6, fieldSize / 24);
@@ -1277,9 +1318,11 @@ function stepEndurance(world: World, st: RaceState): RaceState {
     const weatherPit = remaining > 1 && !!weatherCall(st, c, remaining);
     if (weatherPit && c.player && !c.pitRequest && !pitClosed) st.log.push({ lap: lapNo, text: `Engenheiro: box! Pista ${trackState(w)}, hora de trocar de pneu.`, tone: "info", driverId: c.driverId, kind: "pit" });
     if ((needFuel || c.pitRequest || c.swapRequest || tired || cheapSC || weatherPit) && remaining > 0 && !pitClosed) {
-      const fuelPart = needFuel || c.fuel! < c.stintLaps! * 0.6;
-      // reabastecimento: ~35 s para um tanque cheio (WEC), proporcional ao que foi gasto
-      const fuelTime = fuelPart ? Math.max(8, 35 * (1 - Math.max(0, c.fuel!) / c.stintLaps!)) : 0;
+      // reabastecimento até a fração escolhida do tanque: ~35 s para um tanque cheio (WEC)
+      const target = c.stintLaps! * (c.refuel ?? 1);
+      const fuelPart = needFuel || c.fuel! < target * 0.6;
+      const added = fuelPart ? Math.max(0, target - Math.max(0, c.fuel!)) : 0;
+      const fuelTime = fuelPart ? Math.max(5, 35 * (added / c.stintLaps!)) : 0;
       const wcall = weatherCall(st, c, remaining);
       const tyreDue = c.pitRequest || wcall || c.tyreAge >= life * 0.8;
       // pneus só depois do reabastecimento, com uma pistola por vez: ~17 s
@@ -1309,7 +1352,7 @@ function stepEndurance(world: World, st: RaceState): RaceState {
       c.lastStop = stop;
       fx(st, { lap: lapNo, kind: "pit", a: c.driverId, text: `${Math.round(stop)} s` });
       t += loss;
-      if (fuelPart) c.fuel = c.stintLaps!;
+      if (fuelPart) c.fuel = Math.max(c.fuel!, target);
       if (tyreDue) {
         c.tyre = c.pitRequest || wcall || (tyreKind(c.tyre) !== tyreKind(bestCompound(w)) ? bestCompound(w) : c.tyre);
         c.tyreAge = 0;

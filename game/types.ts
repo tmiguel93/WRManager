@@ -306,7 +306,8 @@ export interface Player {
   dilemmaLog?: { id: string; year: number; week: number }[];
   raceMods?: RaceMods; // efeitos de dilemas na próxima corrida
   lineupSwap?: { out: string; in: string; event: number }; // reserva pagante escalado nesta corrida
-  pressLog?: { event: number; ids: string[] }; // quem já foi comentado na imprensa após a última corrida
+  pressLog?: { event: number; ids: string[] };
+  weekend?: WeekendState; // treinos do fim de semana de corrida em andamento // quem já foi comentado na imprensa após a última corrida
   relations?: Record<string, number>; // relação entre pilotos da equipe (0–100), chave "idA|idB"
   teamId: string;
   manager: string;
@@ -333,6 +334,37 @@ export interface Strategy {
   pace: "atacar" | "normal" | "poupar";
   startDriver?: number; // endurance: índice do piloto que larga
   doubleStint?: boolean; // endurance: pneus para dois stints
+  plan?: ("macio" | "médio" | "duro")[]; // fórmula: compostos de cada parada, em ordem
+  startFuel?: number; // endurance: fração do tanque na largada (0,3–1)
+  refuel?: number; // endurance: fração do tanque em cada reabastecimento (0,3–1)
+}
+
+// ——— acerto do carro e fim de semana de corrida ———
+export type SetupKey = "asa" | "suspensao" | "altura" | "marchas" | "freio";
+export type Setup = Record<SetupKey, number>; // cliques de -5 a +5
+export interface PracticeHint {
+  key: SetupKey;
+  dir: -1 | 1; // -1: diminuir, +1: aumentar
+  strong: boolean;
+}
+export interface PracticeRun {
+  session: number;
+  driverId: string;
+  laps: number;
+  setup: Setup;
+  times: number[];
+  read: number; // quanto o piloto acha que o carro está acertado (0–100)
+  hints: PracticeHint[];
+  ok: SetupKey[];
+}
+export interface WeekendState {
+  event: number;
+  phase: "pratica" | "quali";
+  session: number; // treino atual (0 = TL1 ou sessão adaptativa)
+  sessions: number; // 3 na fórmula, 1 no endurance
+  runsLeft: Record<string, number>; // saídas que cada piloto ainda tem nesta sessão
+  setup: Record<string, Setup>; // fórmula: por piloto; endurance: "car"
+  runs: PracticeRun[];
 }
 
 export interface World {
