@@ -1,5 +1,24 @@
 import { sql } from "./db";
 
+/**
+ * Punição automática só com ANTICHEAT_MODE=enforce. Sem isso (padrão), o juiz apenas registra suspeitas,
+ * ninguém é suspenso e suspensões antigas são retiradas na próxima visita.
+ */
+export const ENFORCE = process.env.ANTICHEAT_MODE === "enforce";
+
+/** Retira a suspensão (modo só-registro): zera a escada e anota no histórico. */
+export async function liftLock(uid: number) {
+  await sql()`UPDATE rm_strikes SET strikes = 0, locked_until = NULL, permanent = false, reason = NULL, updated_at = now() WHERE user_id = ${uid}`;
+  await sql()`INSERT INTO rm_incidents (user_id, kind, details) VALUES (${uid}, 'suspensao-retirada', '{}'::jsonb)`;
+}
+
+/** Anota uma suspeita sem punir (no máximo uma a cada 10 minutos por conta). */
+export async function logSuspicion(uid: number, details: unknown) {
+  const recent = (await sql()`SELECT 1 FROM rm_incidents WHERE user_id = ${uid} AND kind = 'suspeita' AND at > now() - interval '10 minutes' LIMIT 1`) as any[];
+  if (recent.length) return;
+  await sql()`INSERT INTO rm_incidents (user_id, kind, details) VALUES (${uid}, 'suspeita', ${JSON.stringify(details)}::jsonb)`;
+}
+
 /** Escada de suspensão, em horas: 4h, 8h, 12h, 24h, 3 dias, 7 dias; depois, permanente. */
 export const LADDER_HOURS = [4, 8, 12, 24, 72, 168];
 

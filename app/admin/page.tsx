@@ -5,7 +5,7 @@ type Player = { id: number; name: string; email: string; strikes: number | null;
 type Incident = { id: number; user_id: number; name: string; at: string; kind: string; details: any };
 type Suspect = { uid: number; name: string; problems: string[]; total: number };
 
-const KIND: Record<string, string> = { save: "Save alterado", console: "Console aberto", admin: "Suspensão manual", perdao: "Perdoado", reset: "Save resetado", "zerar-dinheiro": "Dinheiro zerado", "perdao-unico": "Perdão único (dinheiro zerado)" };
+const KIND: Record<string, string> = { save: "Save alterado", console: "Console aberto", admin: "Suspensão manual", perdao: "Perdoado", reset: "Save resetado", "zerar-dinheiro": "Dinheiro zerado", "perdao-unico": "Perdão único (dinheiro zerado)", suspeita: "Suspeita (sem punição)", "suspensao-retirada": "Suspensão retirada" };
 const fmt = (s: string | null) => (s ? new Date(s).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : "—");
 
 export default function AdminPage() {

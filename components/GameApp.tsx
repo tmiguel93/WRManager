@@ -9,7 +9,7 @@ import { upgradeWorld } from "@/game/season";
 import LockScreen, { type Lock } from "./LockScreen";
 import Guard from "./Guard";
 
-type Me = { uid: number; name: string; email: string; isAdmin?: boolean } | null;
+type Me = { uid: number; name: string; email: string; isAdmin?: boolean; guard?: boolean } | null;
 
 export default function GameApp() {
   const router = useRouter();
@@ -136,7 +136,7 @@ export default function GameApp() {
         }}
       />
       {toastMsg && <div className={"toast " + (toastMsg.tone || "")} role="status">{toastMsg.text}</div>}
-      {!me?.isAdmin && <Guard onLock={setLock} />}
+      {me?.guard && !me?.isAdmin && <Guard onLock={setLock} />}
     </Ctx.Provider>
   );
 }

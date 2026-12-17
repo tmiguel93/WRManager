@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { ensureSchema } from "@/lib/db";
 import { getSession } from "@/lib/auth";
-import { isAdmin, lockBody, punish } from "@/lib/guard";
+import { ENFORCE, isAdmin, lockBody, punish } from "@/lib/guard";
 
 export const runtime = "nodejs";
 
@@ -9,7 +9,7 @@ export const runtime = "nodejs";
 export async function POST(req: Request) {
   const s = await getSession();
   if (!s) return NextResponse.json({ error: "Sessão expirada." }, { status: 401 });
-  if (isAdmin(s.email)) return NextResponse.json({ ok: true, admin: true });
+  if (isAdmin(s.email) || !ENFORCE) return NextResponse.json({ ok: true });
   let info: any = {};
   try {
     info = JSON.parse((await req.text()).slice(0, 2000));
