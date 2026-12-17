@@ -1,11 +1,12 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { cat, isEndurance, weekLabel } from "@/game/data";
-import { pressTalk } from "@/game/season";
 import { lapsFor, ovr } from "@/game/generate";
-import { payReserves, swapInPayDriver, undoPaySwap } from "@/game/paydrivers";
+import { payReserves } from "@/game/paydrivers";
 import { money } from "@/game/market";
-import { applyRace, playerTeam } from "@/game/season";
+import { playerTeam } from "@/game/season";
+import type { Decision, RaceInput } from "@/game/racereplay";
+import { canonicalClone } from "@/game/hash";
 import { radioTalk, bestCompound, classPos, COMPOUND, FLAG_LABEL, flagNow, forecast, fmtLap, gripFactor, isNeutral, isSlick, nextDriver, qualify, raceClock, relationOf, simulateWhole, startRace, stepLap, teamOrder, teamOrderBlock, trackState, tyreLife, type CarState, type Compound, type Flag, type RaceState, type TeamOrder } from "@/game/sim";
 import type { Strategy, World } from "@/game/types";
 import { useGame } from "./ctx";
@@ -177,8 +178,15 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
   const [follow, setFollow] = useState<string>("all");
   const [summary, setSummary] = useState<{ moneyBefore: number; moneyAfter: number } | null>(null);
   const stRef = useRef<RaceState | null>(null);
-  const worldRef = useRef(world);
-  worldRef.current = world;
+  // A corrida na tela roda numa cópia do mundo (o rádio e as ordens mexem na moral dela).
+  // Cada decisão do jogador fica anotada com a volta; no fim o servidor refaz a prova com elas
+  // e o resultado oficial é o dele.
+  const raceWorld = useRef<World | null>(null);
+  const decisions = useRef<Decision[]>([]);
+  const riskUsed = useRef<Record<string, number>>({});
+  const stratUsed = useRef<Record<string, Strategy>>({});
+  const rworld = raceWorld.current ?? world;
+  const note = (d: Decision) => decisions.current.push(d);
   const view = useRef<RaceView>({ st: null, lapMs: 1500, paused: false, lapStart: 0, follow: null, lights: true, celebrate: null, night: 0 });
   const lapMs = lapMsFor(st, speed) * flagMult(st);
   const speedRef = useRef(speed);
@@ -201,7 +209,7 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
       cur.finished = true;
     } else {
       if (cur.finished) return;
-      stepLap(worldRef.current, cur);
+      stepLap(raceWorld.current!, cur);
       if (cur.finished && cur.lap >= cur.laps) {
         cur.finished = false;
         pendingFinish.current = true;
@@ -215,7 +223,7 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
     const cur = stRef.current!;
     pendingFinish.current = false;
     if (cur.lap >= cur.laps) cur.finished = true;
-    while (!cur.finished) stepLap(worldRef.current, cur);
+    while (!cur.finished) stepLap(raceWorld.current!, cur);
     view.current.st = cur;
     setSt({ ...cur });
   }
@@ -248,7 +256,7 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
       step: (n: number) => {
         const cur = stRef.current;
         if (!cur) return;
-        for (let i = 0; i < n && !cur.finished; i++) stepLap(worldRef.current, cur);
+        for (let i = 0; i < n && !cur.finished; i++) stepLap(raceWorld.current!, cur);
         view.current.lapStart = performance.now();
         view.current.st = cur;
         setSt({ ...cur });
@@ -314,12 +322,16 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
   function runQuali() {
     const r: Record<string, number> = {};
     for (const dd of mine) r[dd.id] = risk[dd.id] === "seguro" ? -0.6 : risk[dd.id] === "ataque" ? 1 : 0;
-    setQuali(qualify(world, eventIndex, r));
+    riskUsed.current = r;
+    setQuali(qualify(canonicalClone(world), eventIndex, r));
     setStage("quali");
   }
 
   function go() {
-    const s = startRace(world, eventIndex, quali, strat);
+    raceWorld.current = canonicalClone(world);
+    decisions.current = [];
+    stratUsed.current = structuredClone(strat);
+    const s = startRace(raceWorld.current, eventIndex, quali, strat);
     stRef.current = s;
     view.current.st = s;
     view.current.lights = true;
@@ -327,12 +339,11 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
     setStage("race");
   }
 
-  function finish(state: RaceState) {
+  function finish(state: RaceState, sim = false) {
     const before = world.player.money;
-    const after = act((w) => {
-      applyRace(w, state);
-      return w.player.money;
-    });
+    const input: RaceInput = sim ? { eventIndex, sim: true } : { eventIndex, risk: riskUsed.current, strat: stratUsed.current, decisions: decisions.current };
+    const res = act<{ moneyBefore: number; moneyAfter: number } | undefined>("finishRace", input as unknown as Record<string, unknown>);
+    const after = res ? res.moneyAfter : before;
     const podium = state.cars.some((c) => c.player && !c.dnf && (state.endurance ? classPos(state, c) : c.pos) <= 3);
     view.current.celebrate = podium ? [team.colors.primary, team.colors.secondary, team.colors.accent, "#ffffff"] : null;
     setSummary({ moneyBefore: before, moneyAfter: after });
@@ -340,13 +351,13 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
   }
 
   function simulateAll() {
-    const s = simulateWhole(world, eventIndex, {});
+    const s = simulateWhole(canonicalClone(world), eventIndex, {});
     stRef.current = s;
     view.current.st = s;
     view.current.lights = false;
     setRacing(true);
     setSt({ ...s });
-    finish(s);
+    finish(s, true);
   }
 
   const [talkMsg, setTalkMsg] = useState<Record<string, string>>({});
@@ -354,7 +365,9 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
   function RadioTalk({ c }: { c: CarState }) {
     const said = c.talk || {};
     const say = (kind: "praise" | "push") => {
-      const msg = act((w) => radioTalk(w, stRef.current!, c.driverId, kind));
+      const cur = stRef.current!;
+      note({ lap: cur.lap, kind: "radio", carKey: c.driverId, talk: kind });
+      const msg = radioTalk(raceWorld.current!, cur, c.driverId, kind);
       view.current.st = stRef.current;
       setSt({ ...stRef.current! });
       setTalkMsg((m) => ({ ...m, [c.driverId]: msg }));
@@ -377,7 +390,12 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
     if (!cur) return;
     const c = cur.cars.find((x) => x.driverId === driverId);
     if (!c) return;
-    Object.assign(c, patch);
+    const clean: { mode?: CarState["mode"]; pitRequest?: Compound | null; swapRequest?: boolean } = {};
+    if ("mode" in patch) clean.mode = patch.mode;
+    if ("pitRequest" in patch) clean.pitRequest = patch.pitRequest ?? null;
+    if ("swapRequest" in patch) clean.swapRequest = !!patch.swapRequest;
+    note({ lap: cur.lap, kind: "order", driverId, patch: clean });
+    Object.assign(c, clean);
     setSt({ ...cur });
   }
 
@@ -600,17 +618,18 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
                 {!st.finished && <WeatherCard st={st} />}
                 {!st.finished && !st.endurance && st.cars.filter((c) => c.player && !c.dnf).length === 2 && (() => {
                   const [a, b] = st.cars.filter((c) => c.player && !c.dnf).sort((x, y) => x.pos - y.pos);
-                  const da = world.drivers[a.driverId],
-                    db = world.drivers[b.driverId];
-                  const rel = relationOf(world, da.id, db.id);
+                  const da = rworld.drivers[a.driverId],
+                    db = rworld.drivers[b.driverId];
+                  const rel = relationOf(rworld, da.id, db.id);
                   const holding = b.holdBehind === a.driverId;
                   const give = (k: TeamOrder) => {
-                    const msg = act((w) => teamOrder(w, stRef.current!, k));
+                    note({ lap: stRef.current!.lap, kind: "team", order: k });
+                    const msg = teamOrder(raceWorld.current!, stRef.current!, k);
                     view.current.st = stRef.current;
                     setSt({ ...stRef.current! });
                     setOrderMsg(msg);
                   };
-                  const blk = (k: TeamOrder) => teamOrderBlock(world, st, k);
+                  const blk = (k: TeamOrder) => teamOrderBlock(rworld, st, k);
                   return (
                     <div className="order-card orders-team">
                       <div className="row between wrap" style={{ gap: 8 }}>
@@ -765,7 +784,7 @@ export default function RaceWeekend({ eventIndex, onClose }: { eventIndex: numbe
                     const pos = st.endurance ? classPos(st, c) : c.pos;
                     const res = { pos: c.dnf ? 0 : pos, dnf: c.dnf || undefined, gained: c.dnf ? -5 : c.grid - pos };
                     const talk = (k: "praise" | "criticize") => {
-                      const msg = act((w) => pressTalk(w, id, k, res));
+                      const msg = act<string>("pressTalk", { driverId: id, kind: k });
                       setPressDone((m) => ({ ...m, [id]: msg }));
                     };
                     return (
@@ -927,7 +946,7 @@ function LineupCard({ eventIndex }: { eventIndex: number }) {
           {sw ? (
             <div className="row between wrap" style={{ gap: 8 }}>
               <span><b>{world.drivers[sw.in]?.last}</b> (pagante) corre no lugar de <b>{world.drivers[sw.out]?.last}</b>. Entram {money(world.drivers[sw.in]?.contract?.pays ?? 0)} no caixa.</span>
-              <button className="btn small ghost" onClick={() => { act((w) => undoPaySwap(w)); toast("Escalação original de volta.", "info"); }}>Desfazer</button>
+              <button className="btn small ghost" onClick={() => { act("undoPaySwap"); toast("Escalação original de volta.", "info"); }}>Desfazer</button>
             </div>
           ) : (
             reserves.map((r) => (
@@ -938,7 +957,7 @@ function LineupCard({ eventIndex }: { eventIndex: number }) {
                     const lock = t.contract?.status === "num1" ? "1º piloto: não pode sair" : t.contract?.payRole === "titular" ? "Pagante titular: vaga garantida" : null;
                     return (
                       <span key={t.id} data-tip={lock ?? `${t.last} fica de fora só nesta corrida, sem perder moral.`}>
-                        <button className="btn small" disabled={!!lock} onClick={() => { const err = act((w) => swapInPayDriver(w, r.id, t.id, eventIndex)); toast(err || `${r.last} entra no lugar de ${t.last} nesta corrida.`, err ? "bad" : "good"); }}>
+                        <button className="btn small" disabled={!!lock} onClick={() => { const err = act("swapInPayDriver", { payId: r.id, outId: t.id, eventIndex }); toast(err || `${r.last} entra no lugar de ${t.last} nesta corrida.`, err ? "bad" : "good"); }}>
                           No lugar de {t.last}
                         </button>
                       </span>

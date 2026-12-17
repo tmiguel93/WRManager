@@ -28,6 +28,8 @@ export async function ensureSchema() {
         data JSONB NOT NULL,
         updated_at TIMESTAMPTZ DEFAULT now()
       )`;
+      // número da versão do save: cada ação aprovada pelo servidor soma 1 (duas abas não se atropelam)
+      await q`ALTER TABLE rm_saves ADD COLUMN IF NOT EXISTS version INTEGER NOT NULL DEFAULT 0`;
       // punições por trapaça: contagem, suspensão atual e histórico
       await q`CREATE TABLE IF NOT EXISTS rm_strikes (
         user_id INTEGER PRIMARY KEY REFERENCES rm_users(id) ON DELETE CASCADE,

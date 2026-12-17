@@ -3,6 +3,14 @@
 Cada versão nova entra no topo. A automação do repositório posta a versão do topo no Discord quando ela é publicada.
 Formato de cada entrada: `## versão — data — título`, seguido de tópicos começando com `- `.
 
+## 0.13.0 — 17/12/2026 — O servidor manda no jogo
+- Toda ação do jogo agora é executada pelo servidor: contratar, negociar, avançar semana, desenvolver o carro, patrocínios, dilemas e o resto. O navegador só diz o que você fez.
+- O save não vem mais do navegador. Mexer no jogo pelo console do navegador não muda nada no jogo salvo.
+- As corridas são refeitas pelo servidor com as suas decisões (classificação, estratégia, ritmo, box, rádio e ordens de equipe), e o resultado oficial é o do servidor. Para quem joga limpo, o resultado é o mesmo que aparece na tela.
+- Jogo aberto em duas abas: se uma aba ficar para trás, ela recarrega o jogo do servidor e avisa, em vez de apagar o progresso da outra.
+- Ninguém é mais suspenso automaticamente.
+- Correção: elogiar ou criticar um piloto na imprensa vale uma vez por corrida.
+
 ## 0.12.0 — 16/12/2026 — Jogo limpo
 - O servidor agora confere cada save: dinheiro, atributos, peças, resultados e contratos precisam bater com o que é possível jogando.
 - Save alterado é descartado e o jogo volta do último save limpo.

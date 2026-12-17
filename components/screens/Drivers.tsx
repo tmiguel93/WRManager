@@ -40,7 +40,7 @@ export default function Drivers() {
         const covered = team.driverIds.some((x) => world.drivers[x]?.contract?.reserveFor === id);
         const sub = team.driverIds.map((x) => world.drivers[x]).find((x) => x?.contract?.reserveFor === id);
         const pick = (rid: string) => {
-          const err = act((w) => signReserve(w, rid, id));
+          const err = act("signReserve", { driverId: rid, forId: id });
           toast(err || "Substituto escalado.", err ? "bad" : "good");
         };
         return (
@@ -105,7 +105,7 @@ export default function Drivers() {
                 <span>{d.first} {d.last} <span className="dim">· recuperado, sem vaga · geral {ovr(d)}</span></span>
                 <span className="row wrap" style={{ gap: 4 }}>
                   {drivers.map((o) => (
-                    <button key={o.id} className="btn small" onClick={() => { const err = act((w) => swapFromBench(w, id, o.id)); toast(err || `${d.last} volta à escalação.`, err ? "bad" : "good"); }}>
+                    <button key={o.id} className="btn small" onClick={() => { const err = act("swapFromBench", { benchId: id, outId: o.id }); toast(err || `${d.last} volta à escalação.`, err ? "bad" : "good"); }}>
                       No lugar de {o.last}
                     </button>
                   ))}
@@ -190,7 +190,7 @@ export default function Drivers() {
           </p>
           <div className="row" style={{ justifyContent: "flex-end", marginTop: 16 }}>
             <button className="btn" onClick={() => setFire(null)}>Manter</button>
-            <button className="btn danger" onClick={() => { act((w) => releaseDriver(w, w.drivers[fire.id])); toast(`${fire.last} foi dispensado.`); setFire(null); }}>Dispensar e pagar rescisão</button>
+            <button className="btn danger" onClick={() => { act("releaseDriver", { driverId: fire.id }); toast(`${fire.last} foi dispensado.`); setFire(null); }}>Dispensar e pagar rescisão</button>
           </div>
         </Modal>
       )}

@@ -107,7 +107,7 @@ export default function Car() {
                           className="btn small primary"
                           disabled={busy || p.dev.length >= devSlots(world) || p.money < qt.cost}
                           onClick={() => {
-                            const err = act((w) => startDev(w, k, f));
+                            const err = act("startDev", { part: k, focus: f });
                             toast(err || `Projeto de ${PART_LABEL[k].toLowerCase()} iniciado.`, err ? "bad" : "good");
                           }}
                         >
@@ -171,11 +171,11 @@ export default function Car() {
                           </div>
                           {canSign && (
                             <div className="row wrap" style={{ marginTop: 8, gap: 6 }}>
-                              <button className="btn small" disabled={disc !== undefined} onClick={() => { const r = act((w) => haggleSupplier(w, s.id, rngFor(w, s.id.length * 13 + w.week))); toast(r.message, r.ok ? "good" : "bad"); }}>
+                              <button className="btn small" disabled={disc !== undefined} onClick={() => { const r = act("haggleSupplier", { supplierId: s.id }); toast(r.message, r.ok ? "good" : "bad"); }}>
                                 Pedir desconto
                               </button>
                               {[1, 2, 3].map((y) => (
-                                <button key={y} className="btn small primary" onClick={() => { act((w) => { signSupplier(w, s.id, y); if (w.phase === "season") syncSuppliedParts(w); else syncSuppliedParts(w); }); toast(`${s.name} contratado por ${y} ${y > 1 ? "anos" : "ano"}.`, "good"); }}>
+                                <button key={y} className="btn small primary" onClick={() => { act("signSupplier", { supplierId: s.id, years: y }); toast(`${s.name} contratado por ${y} ${y > 1 ? "anos" : "ano"}.`, "good"); }}>
                                   {y} {y > 1 ? "anos" : "ano"}{y > 1 ? ` (−${y === 2 ? 4 : 8}%)` : ""}
                                 </button>
                               ))}

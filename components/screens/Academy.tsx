@@ -38,7 +38,7 @@ export default function Academy() {
                 <button className="btn small primary" disabled={d.age < 15 || team.driverIds.length >= seatsFor(team.tier)} title={d.age < 15 ? "Precisa ter 15 anos" : team.driverIds.length >= seatsFor(team.tier) ? "Sem vaga na equipe" : ""} onClick={() => setPromote(d)}>
                   Promover
                 </button>
-                <button className="btn small" onClick={() => { act((w) => releaseYouth(w, d.id)); toast(`${d.last} deixou a Academy.`); }}>Liberar</button>
+                <button className="btn small" onClick={() => { act("releaseYouth", { driverId: d.id }); toast(`${d.last} deixou a Academy.`); }}>Liberar</button>
               </div>
             </DriverCard>
           ))}
@@ -54,7 +54,7 @@ export default function Academy() {
               <DriverCard key={d.id} d={d} team={null}>
                 <div className="row between">
                   <span className="num">{money(cost)}</span>
-                  <button className="btn small primary" disabled={members.length >= cap || p.money < cost} onClick={() => { const err = act((w) => signYouth(w, d.id)); toast(err || `${d.first} ${d.last} entrou na Academy.`, err ? "bad" : "good"); }}>
+                  <button className="btn small primary" disabled={members.length >= cap || p.money < cost} onClick={() => { const err = act("signYouth", { driverId: d.id }); toast(err || `${d.first} ${d.last} entrou na Academy.`, err ? "bad" : "good"); }}>
                     Contratar
                   </button>
                 </div>

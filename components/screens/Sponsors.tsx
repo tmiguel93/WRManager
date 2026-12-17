@@ -161,17 +161,17 @@ function OfferCard({ o, full }: { o: SponsorOffer; full: boolean }) {
           <span>Novo valor <b className="num">{money(newBase)}</b></span>
           <span className={"chance " + risk} data-tip="Estimativa: cresce com a reputação da equipe e cai com o prestígio da marca e com pedidos já aceitos.">chance ~{Math.round(chance * 100)}%</span>
         </div>
-        <button className="btn small" onClick={() => { const r = act((w) => negotiateSponsor(w, o.id, pct / 100, rngFor(w, pct + o.patience * 7 + o.base))); toast(r.message, r.ok ? "good" : "bad"); }}>
+        <button className="btn small" onClick={() => { const r = act("negotiateSponsor", { offerId: o.id, pct }); toast(r.message, r.ok ? "good" : "bad"); }}>
           Pedir +{pct}%
         </button>
         {o.counterPct ? (
-          <button className="btn small" onClick={() => { const m = act((w) => takeSponsorCounter(w, o.id)); if (m) toast(m, "good"); }}>
+          <button className="btn small" onClick={() => { const m = act("takeSponsorCounter", { offerId: o.id }); if (m) toast(m, "good"); }}>
             Aceitar meio-termo +{o.counterPct}%
           </button>
         ) : null}
         <span style={{ flex: 1 }} />
         <span data-tip={full ? "Sem vaga para esse tipo de patrocinador. Encerre um contrato ou suba o Comercial." : undefined}>
-          <button className="btn small primary" disabled={full} onClick={() => { const err = act((w) => acceptSponsor(w, o.id)); toast(err || `Contrato com ${s.name} assinado.`, err ? "bad" : "good"); }}>
+          <button className="btn small primary" disabled={full} onClick={() => { const err = act("acceptSponsor", { offerId: o.id }); toast(err || `Contrato com ${s.name} assinado.`, err ? "bad" : "good"); }}>
             Assinar
           </button>
         </span>
@@ -205,7 +205,7 @@ function ActiveDeal({ d }: { d: SponsorDeal }) {
           ) : (
             <>
               <span style={{ fontSize: 13 }}>Multa de <b className="num">{money(fee)}</b> (40% do que já foi liberado). Não dá para desfazer.</span>
-              <button className="btn small danger" onClick={() => { const r = act((w) => breakSponsorDeal(w, d.sponsorId)); toast(r.message, r.ok ? "info" : "bad"); setConfirm(false); }}>Confirmar rompimento</button>
+              <button className="btn small danger" onClick={() => { const r = act("breakSponsorDeal", { sponsorId: d.sponsorId }); toast(r.message, r.ok ? "info" : "bad"); setConfirm(false); }}>Confirmar rompimento</button>
               <button className="btn small ghost" onClick={() => setConfirm(false)}>Cancelar</button>
             </>
           )}

@@ -39,7 +39,7 @@ export default function Facilities() {
               ) : (
                 <div className="row between">
                   <span className="num">{money(q.cost)} · {q.weeks} sem.</span>
-                  <button className="btn small primary" disabled={world.player.money < q.cost} onClick={() => { const err = act((w) => upgradeFacility(w, k)); toast(err || `Obra iniciada: ${FACILITIES[k].name}.`, err ? "bad" : "good"); }}>
+                  <button className="btn small primary" disabled={world.player.money < q.cost} onClick={() => { const err = act("upgradeFacility", { key: k }); toast(err || `Obra iniciada: ${FACILITIES[k].name}.`, err ? "bad" : "good"); }}>
                     Ampliar
                   </button>
                 </div>

@@ -1,8 +1,6 @@
 "use client";
 import { useMemo, useState } from "react";
 import { cat, PALETTE, PATHS } from "@/game/data";
-import { generateWorld } from "@/game/generate";
-import { initWorld } from "@/game/season";
 import { Logo } from "@/game/logo";
 import type { LogoSpec, World } from "@/game/types";
 import { Suit } from "./Livery";
@@ -37,7 +35,7 @@ function ColorPick({ label, value, onChange }: { label: string; value: string; o
   );
 }
 
-export default function NewGame({ manager, onCreate }: { manager: string; onCreate: (w: World) => void }) {
+export default function NewGame({ manager, onCreate }: { manager: string; onCreate: (w: World, version: number) => void }) {
   const [mgr, setMgr] = useState(manager);
   const [name, setName] = useState("Equipe Carcará");
   const [short, setShort] = useState("CRC");
@@ -55,11 +53,24 @@ export default function NewGame({ manager, onCreate }: { manager: string; onCrea
   const logo = useMemo(() => ({ shape, seed, mono: short || "?", layers }), [shape, seed, short, layers]);
   const valid = mgr.trim().length >= 2 && name.trim().length >= 3 && short.trim().length >= 2;
 
-  function create() {
-    const w = generateWorld({ manager: mgr.trim(), teamName: name.trim(), short: short.trim(), colors, shape, pathId, nat, family });
-    w.teams[w.player.teamId].logo.seed = seed;
-    w.teams[w.player.teamId].logo.layers = layers;
-    onCreate(initWorld(w));
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  async function create() {
+    setBusy(true);
+    setErr(null);
+    try {
+      const r = await fetch("/api/newgame", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ manager: mgr.trim(), teamName: name.trim(), short: short.trim(), colors, shape, pathId, nat, family, logoSeed: seed, layers }),
+      });
+      const j = await r.json().catch(() => null);
+      if (!r.ok || !j?.save) throw new Error(j?.error || "Não foi possível criar o jogo. Tente de novo.");
+      onCreate(j.save, Number(j.version) || 0);
+    } catch (e) {
+      setErr((e as Error).message);
+      setBusy(false);
+    }
   }
 
   return (
@@ -158,9 +169,10 @@ export default function NewGame({ manager, onCreate }: { manager: string; onCrea
           <p className="muted" style={{ fontSize: 14 }}>
             As cores aparecem no carro, nos macacões, no painel e na pista durante as corridas.
           </p>
-          <button className="btn primary big" style={{ width: "100%", ["--on-team" as any]: "#fff" }} disabled={!valid} onClick={create}>
-            Fundar a equipe
+          <button className="btn primary big" style={{ width: "100%", ["--on-team" as any]: "#fff" }} disabled={!valid || busy} onClick={create}>
+            {busy ? "Fundando a equipe…" : "Fundar a equipe"}
           </button>
+          {err && <p className="bad" role="alert" style={{ marginTop: 8 }}>{err}</p>}
         </aside>
       </div>
       {editing && (

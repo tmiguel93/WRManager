@@ -48,7 +48,7 @@ export async function zeroMoney(uid: number, by: string) {
   const before = Number(w.player.money) || 0;
   w.player.finance = [{ year: w.year, week: w.week, label: "Ajuste da administração: dinheiro zerado", amount: Math.round(-before) }, ...(w.player.finance || [])].slice(0, 160);
   w.player.money = 0;
-  await sql()`UPDATE rm_saves SET data = ${JSON.stringify(w)}::jsonb, updated_at = now() WHERE user_id = ${uid}`;
+  await sql()`UPDATE rm_saves SET data = ${JSON.stringify(w)}::jsonb, version = version + 1, updated_at = now() WHERE user_id = ${uid}`;
   await sql()`INSERT INTO rm_incidents (user_id, kind, details) VALUES (${uid}, 'zerar-dinheiro', ${JSON.stringify({ before, by })}::jsonb)`;
   return before;
 }

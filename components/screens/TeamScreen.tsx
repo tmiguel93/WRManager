@@ -73,9 +73,7 @@ export default function TeamScreen({ onReset }: { onReset: () => void }) {
           mono={team.short}
           onClose={() => setEditing(false)}
           onSave={(l) => {
-            act((w) => {
-              w.teams[w.player.teamId].logo.layers = l;
-            });
+            act("setEmblem", { layers: l });
             setEditing(false);
             toast("Emblema atualizado.", "good");
           }}

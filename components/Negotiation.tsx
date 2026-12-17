@@ -65,7 +65,7 @@ export default function Negotiation({ driver, onClose }: { driver: Driver; onClo
       toast("Caixa insuficiente para luvas e multa.", "bad");
       return;
     }
-    const r = act((w) => negotiate(w, w.drivers[d.id], w.teams[team.id], o));
+    const r = act<OfferResult>("negotiate", { driverId: d.id, offer: o });
     setResult(r);
     if (r.result === "accept") {
       toast(r.message, "good");
@@ -181,7 +181,7 @@ function PayDriverPanel({ d, onDone }: { d: Driver; onDone: () => void }) {
   const seatFree = team.driverIds.length < seatsFor(team.tier);
   const resFull = payReserves(world, team).length >= MAX_PAY_RESERVES;
   const sign = (role: "titular" | "reserva") => {
-    const err = act((w) => signPayDriver(w, w.drivers[d.id], w.teams[team.id], role));
+    const err = act("signPayDriver", { driverId: d.id, role });
     toast(err || `${d.last} assinou como ${role === "titular" ? "titular" : "reserva"} pagante.`, err ? "bad" : "good");
     if (!err) onDone();
   };

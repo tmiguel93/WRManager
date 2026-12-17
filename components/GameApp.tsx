@@ -5,7 +5,8 @@ import type { World } from "@/game/types";
 import { Ctx, type GameCtx } from "./ctx";
 import NewGame from "./NewGame";
 import Shell from "./Shell";
-import { upgradeWorld } from "@/game/season";
+import { CommandError, runCommand } from "@/game/commands";
+import { canonicalClone, stateHash } from "@/game/hash";
 import LockScreen, { type Lock } from "./LockScreen";
 import Guard from "./Guard";
 
@@ -21,7 +22,10 @@ export default function GameApp() {
   const [saveState, setSaveState] = useState<"salvo" | "salvando" | "erro">("salvo");
   const worldRef = useRef<World | null>(null);
   const goRef = useRef<(s: string) => void>((s) => setScreen(s));
-  const saveTimer = useRef<any>(null);
+  // fila de ações a confirmar no servidor, em ordem
+  const versionRef = useRef(0);
+  const queue = useRef<{ name: string; args: Record<string, unknown>; hash: string }[]>([]);
+  const sending = useRef(false);
   const [lock, setLock] = useState<Lock | null>(null);
 
   useEffect(() => {
@@ -43,8 +47,8 @@ export default function GameApp() {
         localStorage.removeItem("rm-save-" + r.user.uid);
       } catch {}
       const w: World | null = s.save;
+      versionRef.current = Number(s.version) || 0;
       if (w) {
-        upgradeWorld(w);
         worldRef.current = w;
         setWorld(w);
       }
@@ -52,28 +56,64 @@ export default function GameApp() {
     })();
   }, [router]);
 
-  const persist = useCallback((w: World) => {
-    setSaveState("salvando");
-    clearTimeout(saveTimer.current);
-    saveTimer.current = setTimeout(async () => {
-      const body = JSON.stringify(w);
-      try {
-        const r = await fetch("/api/save", { method: "PUT", body, headers: { "Content-Type": "application/json" } });
-        if (r.status === 409 || r.status === 423) {
-          const j = await r.json().catch(() => null);
-          if (j?.reload) {
-            location.reload();
-            return;
-          }
-          if (j?.lock) setLock(j.lock);
+  // busca a cópia oficial no servidor e descarta o que estava na fila
+  const resync = useCallback(async (why?: string) => {
+    queue.current = [];
+    try {
+      const s = await fetch("/api/save").then((r) => r.json());
+      if (s?.lock?.locked) {
+        setLock(s.lock);
+        return;
+      }
+      versionRef.current = Number(s.version) || 0;
+      worldRef.current = s.save;
+      setWorld(s.save);
+      setSaveState("salvo");
+      if (why) setToastMsg({ text: why, tone: "info" });
+    } catch {
+      setSaveState("erro");
+    }
+  }, []);
+
+  const pump = useCallback(async () => {
+    if (sending.current) return;
+    sending.current = true;
+    try {
+      while (queue.current.length) {
+        const job = queue.current[0];
+        let r: Response;
+        try {
+          r = await fetch("/api/cmd", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: job.name, args: job.args, base: versionRef.current }) });
+        } catch {
+          // sem conexão: tenta de novo daqui a pouco, na mesma ordem
+          setSaveState("erro");
+          await new Promise((res) => setTimeout(res, 3000));
+          continue;
+        }
+        const j = await r.json().catch(() => null);
+        if (r.status === 423 && j?.lock) {
+          setLock(j.lock);
+          queue.current = [];
           return;
         }
-        setSaveState(r.ok ? "salvo" : "erro");
-      } catch {
-        setSaveState("erro");
+        if (!r.ok) {
+          await resync(j?.error ? `${j.error} O jogo foi recarregado do servidor.` : "O jogo foi recarregado do servidor.");
+          return;
+        }
+        queue.current.shift();
+        versionRef.current = j.version;
+        if (j.hash !== job.hash) {
+          // o resultado do servidor é o que vale
+          await resync("O servidor corrigiu o resultado da última ação.");
+          return;
+        }
       }
-    }, 900);
-  }, [me]);
+      setSaveState("salvo");
+    } finally {
+      sending.current = false;
+      if (queue.current.length) pump();
+    }
+  }, [resync]);
 
   const toast = useCallback((text: string, tone?: "good" | "bad" | "info") => {
     setToastMsg({ text, tone });
@@ -84,15 +124,27 @@ export default function GameApp() {
     return () => clearTimeout(t);
   }, [toastMsg]);
 
-  const act = useCallback(<T,>(fn: (w: World) => T): T => {
+  const act = useCallback(<T,>(name: string, args: Record<string, unknown> = {}): T => {
     const cur = worldRef.current!;
-    const w = structuredClone(cur);
-    const out = fn(w);
+    const w = canonicalClone(cur);
+    let out: T;
+    try {
+      out = runCommand(w, name, args) as T;
+    } catch (e) {
+      if (e instanceof CommandError) {
+        setToastMsg({ text: e.message, tone: "bad" });
+        return undefined as T;
+      }
+      throw e;
+    }
     worldRef.current = w;
     setWorld(w);
-    persist(w);
+    queue.current.push({ name, args, hash: stateHash(w) });
+    setSaveState("salvando");
+    pump();
     return out;
-  }, [persist]);
+  }, [pump]);
+  const peek = useCallback(() => worldRef.current!, []);
 
   const logout = async () => {
     await fetch("/api/auth/logout", { method: "POST" });
@@ -108,16 +160,17 @@ export default function GameApp() {
     return (
       <NewGame
         manager={me?.name || ""}
-        onCreate={(w) => {
+        onCreate={(w, version) => {
+          versionRef.current = version;
+          queue.current = [];
           worldRef.current = w;
           setWorld(w);
-          persist(w);
         }}
       />
     );
   }
 
-  const ctx: GameCtx = { world, act, toast, go: (s) => goRef.current(s), saveState };
+  const ctx: GameCtx = { world, act, peek, toast, go: (s) => goRef.current(s), saveState };
   return (
     <Ctx.Provider value={ctx}>
       <Shell

@@ -70,7 +70,7 @@ function NavIcon({ id }: { id: string }) {
 }
 
 export default function Shell({ screen, setScreen, onLogout, onReset, registerGo }: { screen: string; setScreen: (s: string) => void; onLogout: () => void; onReset: () => void; registerGo: (fn: (s: string) => void) => void }) {
-  const { world, act, toast, saveState } = useGame();
+  const { world, act, peek, toast, saveState } = useGame();
   // lesionado sem substituto: não dá para abrir a corrida com um carro a menos
   const openRace = (idx: number | null) => {
     if (idx === null) return;
@@ -120,36 +120,28 @@ export default function Shell({ screen, setScreen, onLogout, onReset, registerGo
       openRace(raceIdx);
       return;
     }
-    const res = act((w) => {
-      const before = { week: w.week, money: w.player.money, news: new Set(w.news.map((x) => x.id)) };
-      let msgs: string[] = [];
-      let n = 0;
-      let moved = 0;
-      do {
-        const wk = w.week;
-        msgs = advanceWeek(w);
-        if (w.week !== wk) moved++;
-        n++;
-        if (msgs.length) break;
-        if (!untilEvent) break;
-        if (blockers(w).length) break;
-        if (n > 60) break;
-      } while (true);
-      const nr = nextRace(w);
-      const until = nr ? nr.week - w.week : 0;
-      const recap: Recap | null = moved
-        ? {
+    const prev = peek();
+    const before = { week: prev.week, money: prev.player.money, news: new Set(prev.news.map((x) => x.id)) };
+    const out = act<{ msgs: string[]; n: number; moved: number }>("advance", { untilEvent });
+    if (!out) return;
+    const w = peek();
+    const nr = nextRace(w);
+    const until = nr ? nr.week - w.week : 0;
+    const res = {
+      msgs: out.msgs,
+      n: out.n,
+      recap: out.moved
+        ? ({
             key: Date.now(),
-            weeks: moved,
+            weeks: out.moved,
             from: weekLabel(before.week),
             to: weekLabel(w.week),
             money: Math.round((w.player.money - before.money) * 10) / 10,
             items: w.news.filter((x) => !before.news.has(x.id)).map((x) => ({ title: x.title, tone: x.tone })),
             next: nr ? (until <= 0 ? "Semana de corrida!" : `Próxima etapa em ${until} semana${until > 1 ? "s" : ""}: ${w.tracks.find((t) => t.id === nr.trackId)?.country}`) : undefined,
-          }
-        : null;
-      return { msgs, n, recap };
-    });
+          } as Recap)
+        : null,
+    };
     if (res.recap) setRecap(res.recap);
     if (res.msgs.length && res.n <= 1 && !res.recap) toast(res.msgs[0], "bad");
   }
@@ -281,7 +273,7 @@ export default function Shell({ screen, setScreen, onLogout, onReset, registerGo
                 key={p.id}
                 className="pathcard"
                 onClick={() => {
-                  const r = act((w) => vote(w, p.id));
+                  const r = act("vote", { proposalId: p.id });
                   toast(`Aprovado: ${r.winner.name}`, r.winner.id === p.id ? "good" : "info");
                 }}
               >
@@ -293,7 +285,7 @@ export default function Shell({ screen, setScreen, onLogout, onReset, registerGo
         </Modal>
       )}
 
-      {titles.length > 0 && <TitleCelebration items={titles} team={team} world={world} onClose={() => act((w) => { w.player.celebrations = (w.player.celebrations || []).filter((x) => x.kind !== "driverTitle" && x.kind !== "teamTitle"); })} />}
+      {titles.length > 0 && <TitleCelebration items={titles} team={team} world={world} onClose={() => act("dismissCelebration")} />}
       {!titles.length && world.player.promotionOffer && (
         <Modal label="Convite de promoção">
           <h2>Subir para a {cat(world.player.promotionOffer).name} ou ficar mais um ano?</h2>
@@ -305,8 +297,8 @@ export default function Shell({ screen, setScreen, onLogout, onReset, registerGo
             Ficar mais um ano na {cat(team.tier).name} é uma escolha válida: a equipe chega mais forte e o convite pode voltar na próxima temporada.
           </p>
           <div className="row" style={{ marginTop: 16, justifyContent: "flex-end" }}>
-            <button className="btn" onClick={() => act((w) => answerPromotion(w, false))}>Ficar mais um ano</button>
-            <button className="btn primary" onClick={() => act((w) => answerPromotion(w, true))}>Subir de categoria</button>
+            <button className="btn" onClick={() => act("answerPromotion", { accept: false })}>Ficar mais um ano</button>
+            <button className="btn primary" onClick={() => act("answerPromotion", { accept: true })}>Subir de categoria</button>
           </div>
         </Modal>
       )}
@@ -321,8 +313,8 @@ export default function Shell({ screen, setScreen, onLogout, onReset, registerGo
           </p>
           <p className="muted" style={{ marginTop: 8 }}>O carro perde cerca de 15% de rendimento na mudança, e fornecedores que não atendem a nova categoria precisam ser trocados.</p>
           <div className="row" style={{ marginTop: 16, justifyContent: "flex-end" }}>
-            <button className="btn" onClick={() => act((w) => answerFamily(w, false))}>Continuar onde estou</button>
-            <button className="btn primary" onClick={() => act((w) => answerFamily(w, true))}>Aceitar e mudar</button>
+            <button className="btn" onClick={() => act("answerFamily", { accept: false })}>Continuar onde estou</button>
+            <button className="btn primary" onClick={() => act("answerFamily", { accept: true })}>Aceitar e mudar</button>
           </div>
         </Modal>
       )}
@@ -351,7 +343,7 @@ function DilemmaModal() {
               key={o.label}
               className="pathcard dl-opt"
               onClick={() => {
-                const r = act((w) => resolveDilemma(w, i, rngFor(w, 700 + i)));
+                const r = act("resolveDilemma", { option: i });
                 toast(r, "info");
               }}
             >

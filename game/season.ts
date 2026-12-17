@@ -302,7 +302,7 @@ export function startDev(w: World, part: InHousePart, focus: keyof typeof DEV_FO
   const q = devQuote(w, part, focus);
   if (p.money < q.cost) return "Dinheiro insuficiente para o projeto.";
   addFinance(w, `Projeto: ${part}`, -q.cost);
-  const dp: DevProject = { id: "dev" + Date.now(), part, focus, weeksTotal: q.weeks, weeksLeft: q.weeks, cost: q.cost, expectedGain: q.gain };
+  const dp: DevProject = { id: nid(w, "dev"), part, focus, weeksTotal: q.weeks, weeksLeft: q.weeks, cost: q.cost, expectedGain: q.gain };
   p.dev.push(dp);
   return null;
 }

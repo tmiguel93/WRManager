@@ -306,6 +306,7 @@ export interface Player {
   dilemmaLog?: { id: string; year: number; week: number }[];
   raceMods?: RaceMods; // efeitos de dilemas na próxima corrida
   lineupSwap?: { out: string; in: string; event: number }; // reserva pagante escalado nesta corrida
+  pressLog?: { event: number; ids: string[] }; // quem já foi comentado na imprensa após a última corrida
   relations?: Record<string, number>; // relação entre pilotos da equipe (0–100), chave "idA|idB"
   teamId: string;
   manager: string;

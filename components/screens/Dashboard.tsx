@@ -62,7 +62,7 @@ export default function Dashboard({ onRace }: { onRace: () => void }) {
           <p>{cat(team.tier).name} · temporada {world.week >= 47 ? world.year + 1 : world.year} · chefe {p.manager}</p>
         </div>
       </div>
-      {banner && <WinBanner c={banner} team={playerTeam(world)} world={world} onClose={() => act((w) => { w.player.celebrations = (w.player.celebrations || []).filter((x) => x.id !== banner.id); })} />}
+      {banner && <WinBanner c={banner} team={playerTeam(world)} world={world} onClose={() => act("dismissCelebration", { id: banner.id })} />}
       {nr && track && (
         <section className="hero">
           <TrackCanvas track={track} label={`Traçado de ${track.name}`} />
