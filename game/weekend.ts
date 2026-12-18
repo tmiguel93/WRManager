@@ -122,7 +122,38 @@ export function playerSetupPct(world: World, eventIndex: number, d: Driver) {
   const key = setupKeyFor(world, d.id);
   const practiced = wk?.runs.some((r) => (key === "car" ? true : r.driverId === d.id));
   if (!wk || !practiced || !wk.setup[key]) return autoPct(world, eventIndex, d, team);
-  return setupPct(wk.setup[key], idealFor(track, d));
+  return setupPct(wk.setup[key], shifted(idealFor(track, d), wk.drift?.[key]));
+}
+
+/** Ideal com a mudança da pista no fim de semana (temperatura, borracha). */
+function shifted(ideal: Setup, drift?: Setup): Setup {
+  if (!drift) return ideal;
+  const out = { ...ideal };
+  for (const k of SETUP_KEYS) out[k] = clamp(ideal[k] + (drift[k] ?? 0), SETUP_MIN, SETUP_MAX);
+  return out;
+}
+
+/** A pista muda e o acerto pode cair do nada (só para acerto não travado). */
+function rollDrift(wk: WeekendState, key: string, r: RNG, chance: number) {
+  if (wk.locked?.[key] || !r.chance(chance)) return false;
+  const k = r.pick(SETUP_KEYS);
+  const d = (wk.drift ??= {})[key] ?? neutralSetup();
+  d[k] = clamp(d[k] + (r.chance(0.5) ? 1 : -1) * (r.chance(0.3) ? 2 : 1), -3, 3);
+  wk.drift[key] = d;
+  return true;
+}
+export const DRIFT_CHANCE = 0.22; // a cada saída com o acerto destravado
+export const DRIFT_OVERNIGHT = 0.3; // da última saída até a classificação
+
+/** Trava o acerto: não muda mais e não corre o risco de cair. */
+export function lockSetup(world: World, eventIndex: number, key: string) {
+  const team = world.teams[world.player.teamId];
+  const wk = (world.player.weekend = weekendFor(world, eventIndex) ?? newWeekend(world, eventIndex));
+  const valid = key === "car" ? isEndurance(team.tier) : team.driverIds.includes(key) && !isEndurance(team.tier);
+  if (!valid) return "Acerto inválido.";
+  if (!wk.setup[key]) return "Leve o carro para a pista antes de travar o acerto.";
+  (wk.locked ??= {})[key] = true;
+  return null;
 }
 
 /** Segundos por volta que o acerto custa para esse piloto nesta etapa (todos os carros). */
@@ -138,12 +169,16 @@ export const PRACTICE_LAPS = { min: 3, max: 8 };
 export const RUNS_PER_SESSION = 3;
 export const sessionName = (endu: boolean, i: number) => (endu ? "Sessão adaptativa" : `Treino livre ${i + 1}`);
 
+export const runsPerSession = (world: World) => (isEndurance(world.teams[world.player.teamId].tier) ? 2 : world.rules.active?.tyreLimit ? 2 : RUNS_PER_SESSION);
+export const practiceSessions = (world: World) => (isEndurance(world.teams[world.player.teamId].tier) ? 1 : world.rules.active?.shortPractice ? 2 : 3);
+/** Voltas lançadas permitidas por sessão da classificação (regras de pneus e de volta única). */
+export const maxQLaps = (world: World) => (world.rules.active?.singleLap ? 1 : world.rules.active?.tyreLimit ? 2 : 4);
+
 export function newWeekend(world: World, eventIndex: number): WeekendState {
   const team = world.teams[world.player.teamId];
-  const endu = isEndurance(team.tier);
   const runsLeft: Record<string, number> = {};
-  for (const id of team.driverIds) runsLeft[id] = endu ? 2 : RUNS_PER_SESSION;
-  return { event: eventIndex, phase: "pratica", session: 0, sessions: endu ? 1 : 3, runsLeft, setup: {}, runs: [] };
+  for (const id of team.driverIds) runsLeft[id] = runsPerSession(world);
+  return { event: eventIndex, phase: "pratica", session: 0, sessions: practiceSessions(world), runsLeft, setup: {}, runs: [], locked: {}, drift: {} };
 }
 
 function cleanSetup(s: unknown): Setup | null {
@@ -180,13 +215,16 @@ export function practiceRun(world: World, eventIndex: number, setupIn: unknown, 
     if (!d || !team.driverIds.includes(driverId)) return "Esse piloto não é da equipe.";
     if (!Number.isInteger(laps) || laps < PRACTICE_LAPS.min || laps > PRACTICE_LAPS.max) return "Número de voltas inválido.";
     if ((wk.runsLeft[driverId] ?? 0) <= 0) return `${d.last} já usou todas as saídas desta sessão.`;
-    const setup = setups[endu ? 0 : i] ?? setups[0];
-    if (!setup) return "Acerto inválido.";
     const key = endu ? "car" : driverId;
+    // acerto travado: o carro sai com o que foi travado, sem mudança
+    const setup = wk.locked?.[key] ? wk.setup[key] : setups[endu ? 0 : i] ?? setups[0];
+    if (!setup) return "Acerto inválido.";
     wk.setup[key] = setup;
     wk.runsLeft[driverId] -= 1;
     const r = new RNG(hashOf("treino", world.seed, world.year, eventIndex, wk.session, driverId, wk.runs.length));
-    const ideal = idealFor(track, d);
+    // mesmo um acerto perfeito pode cair: a pista esquenta, ganha borracha, o vento vira
+    const shift = rollDrift(wk, key, r, DRIFT_CHANCE);
+    const ideal = shifted(idealFor(track, d), wk.drift?.[key]);
     const pct = setupPct(setup, ideal);
     // tempos: ritmo do piloto + carro + quanto o acerto atrapalha (com combustível e pneus variando)
     const base = baseLapFor(track, team.tier) * (fc.wet ? 1.06 : 1);
@@ -214,7 +252,7 @@ export function practiceRun(world: World, eventIndex: number, setupIn: unknown, 
       .map((p) => ({ key: p.k, dir: p.diff > 0 ? 1 : -1, strong: Math.abs(p.diff) >= 2.4 }));
     const ok = perceived.filter((p) => Math.abs(p.diff) < 0.6).map((p) => p.k);
     const read = Math.round(clamp(pct + r.gauss(0, 2 + (100 - fb) / 8), 0, 100));
-    const run: PracticeRun = { session: wk.session, driverId, laps, setup, times, read, hints, ok };
+    const run: PracticeRun = { session: wk.session, driverId, laps, setup, times, read, hints, ok, ...(shift ? { shift: true } : {}) };
     wk.runs.push(run);
     out.push(run);
   }
@@ -228,10 +266,13 @@ export function practiceNext(world: World, eventIndex: number, toQuali: boolean)
   if (wk.phase !== "pratica") return null;
   if (toQuali || wk.session + 1 >= wk.sessions) {
     wk.phase = "quali";
+    // de um dia para o outro a pista muda: acerto destravado pode cair antes da classificação
+    const r = new RNG(hashOf("noite", world.seed, world.year, eventIndex));
+    for (const key of Object.keys(wk.setup).sort()) rollDrift(wk, key, r, DRIFT_OVERNIGHT);
     return null;
   }
   wk.session += 1;
-  for (const id of team.driverIds) wk.runsLeft[id] = RUNS_PER_SESSION;
+  for (const id of team.driverIds) wk.runsLeft[id] = runsPerSession(world);
   return null;
 }
 
@@ -249,8 +290,9 @@ const OK_TEXT: Record<SetupKey, string> = {
 
 /** O que o piloto fala no rádio depois da saída. */
 export function radioLines(run: PracticeRun) {
-  const lines = run.hints.map((h) => HINT_TEXT[h.key][h.dir > 0 ? 1 : 0] + (h.strong ? " Dá pra mexer bastante." : ""));
-  if (!lines.length) lines.push("O carro está bom, não mexeria em nada.");
+  const pre = run.shift ? ["A pista mudou, o carro não está igual à saída anterior."] : [];
+  const lines = pre.concat(run.hints.map((h) => HINT_TEXT[h.key][h.dir > 0 ? 1 : 0] + (h.strong ? " Dá pra mexer bastante." : "")));
+  if (lines.length === pre.length) lines.push("O carro está bom, não mexeria em nada.");
   else if (run.ok.length) lines.push(`Gostei de ${run.ok.slice(0, 2).map((k) => OK_TEXT[k]).join(" e ")}.`);
   return lines;
 }
@@ -291,10 +333,10 @@ export function cutSizes(n: number) {
   return { q2, q3 };
 }
 
-function cleanQPlan(p: any): QPlan | null {
+function cleanQPlan(p: any, maxLaps = 4): QPlan | null {
   if (!p || typeof p !== "object") return null;
   if (!["macio", "médio", "duro"].includes(p.tyre)) return null;
-  if (!Number.isInteger(p.laps) || p.laps < 1 || p.laps > 4) return null;
+  if (!Number.isInteger(p.laps) || p.laps < 1 || p.laps > maxLaps) return null;
   const risk = p.risk === 1 ? 1 : p.risk === -0.6 ? -0.6 : 0;
   return { tyre: p.tyre, laps: p.laps, risk };
 }
@@ -344,7 +386,9 @@ export function runQualifying(world: World, eventIndex: number, choices: QChoice
     for (const id of field) {
       const d = world.drivers[id];
       const isMine = d.teamId === team.id;
-      const plan = (isMine && cleanQPlan(choices?.[String(s)]?.[id])) || (isMine ? DEFAULT_QPLAN : aiPlan(world, eventIndex, id, s));
+      const cap = maxQLaps(world);
+      const raw = (isMine && cleanQPlan(choices?.[String(s)]?.[id], cap)) || (isMine ? DEFAULT_QPLAN : aiPlan(world, eventIndex, id, s));
+      const plan = { ...raw, laps: Math.min(raw.laps, cap) };
       const tyre: Compound = fc.wet ? wetTyre : plan.tyre;
       let best = Infinity;
       for (let l = 0; l < plan.laps; l++) {

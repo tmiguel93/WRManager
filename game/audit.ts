@@ -275,7 +275,7 @@ function incomeChecks(prev: World, next: World, ins: { label: string; amount: nu
 
 /** Junta as violações novas (ignora as que já existiam no save aprovado, para não punir duas vezes). */
 /** Versão atual do formato do save. Saves mais antigos passam pela atualização (upgradeWorld) uma única vez. */
-export const SAVE_VERSION = 2;
+export const SAVE_VERSION = 3;
 
 export function auditSave(prev: World | null, next: World): { violations: Violation[]; legacy: Violation[] } {
   if (!prev) return { violations: newGameChecks(next), legacy: [] };

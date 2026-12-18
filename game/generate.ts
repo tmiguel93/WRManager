@@ -1,3 +1,4 @@
+import { balanceSupplier, supplierSpread } from "./structure";
 import { RNG, clamp } from "./rng";
 import {
   CATEGORIES, cat, ELITE_DRIVERS, ELITE_TEAMS, ENDURANCE_TRACKS_DEF, ENDURANCE_WEEKS, eqTier, NAMES, NAT_POOL, PALETTE, RACE_WEEKS, RULE_POOL, seatsFor,
@@ -229,7 +230,8 @@ export function supplierRel(s: Supplier, tier: number, all: Supplier[]): number 
   const e = eqTier(tier);
   const avail = all.filter((x) => x.part === s.part && x.minTier <= e && x.maxTier >= e);
   const avg = avail.reduce((a, x) => a + x.performance, 0) / Math.max(1, avail.length);
-  return clamp(Math.round(50 + (s.performance - avg) * 1.15), 15, 99);
+  // categorias mais altas: a diferença entre marcas pesa mais
+  return clamp(Math.round(50 + (s.performance - avg) * supplierSpread(tier)), 15, 99);
 }
 
 export function supplierPrice(s: Supplier, tier: number): number {
@@ -310,6 +312,7 @@ export function generateWorld(setup: PlayerSetup): World {
         minTier: minT,
         maxTier: maxT,
       });
+      balanceSupplier(w.suppliers[w.suppliers.length - 1]);
     }
   }
 
@@ -414,7 +417,7 @@ export function generateWorld(setup: PlayerSetup): World {
   w.teams[ptid] = player;
 
   const fac = {} as Record<FacilityKey, { level: number }>;
-  for (const k of ["factory", "windTunnel", "simulator", "pitCrew", "academy", "scouting", "commercial"] as FacilityKey[]) fac[k] = { level: 1 };
+  for (const k of ["factory", "windTunnel", "simulator", "pitCrew", "academy", "scouting", "commercial", "engineering"] as FacilityKey[]) fac[k] = { level: 1 };
 
   w.player = {
     teamId: ptid,
@@ -435,7 +438,7 @@ export function generateWorld(setup: PlayerSetup): World {
   };
 
   w.calendar = makeCalendar(rng, w.tracks, startTier);
-  w.rules.proposals = rng.shuffle(RULE_POOL.slice()).slice(0, 3);
+  w.rules.proposals = rng.shuffle(RULE_POOL.slice()).slice(0, 4);
   w.seed = rng.int(1, 2 ** 31);
   return w;
 }

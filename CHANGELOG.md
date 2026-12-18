@@ -3,6 +3,14 @@
 Cada versão nova entra no topo. A automação do repositório posta a versão do topo no Discord quando ela é publicada.
 Formato de cada entrada: `## versão — data — título`, seguido de tópicos começando com `- `.
 
+## 0.15.0 — 18/12/2026 — Estrutura, bastidores e motor próprio
+- Acerto pode cair: a pista muda durante o fim de semana (temperatura, borracha, vento), e mesmo um acerto em 100% pode piorar do nada a cada saída ou da última saída até a classificação. Novo botão "Travar acerto": o acerto fica fechado e não corre mais esse risco.
+- Bastidores da votação do regulamento: mande representantes para até 5 equipes da sua categoria para comprar o voto delas. Custa caro, equipes grandes resistem mais, e cada representante a mais aumenta a chance de a federação descobrir (multa de 1,5 vez o valor e reputação em queda). Aparece na tela Equipe durante a janela e na votação.
+- Agora cada equipe da categoria tem seu voto, e são 4 propostas por ano. Regras novas: volta do reabastecimento, limite de jogos de pneus, novos fabricantes de motor, motor único, uma marca de pneu, guerra de pneus com 2 ou 3 marcas, peças com uso limitado, fim de semana compacto (2 treinos) e classificação de volta única.
+- Fornecedores rebalanceados: quem anda mais quebra mais e cobra mais. Quebras ficaram bem mais frequentes, a diferença entre marcas pesa mais nas categorias de cima, e os fornecedores evoluem (ou pioram) de uma temporada para a outra.
+- Instalações vão até o nível 10, com custo e prazo em escala Fibonacci. Setores que dão mais desempenho custam mais: o túnel de vento custa bem mais que a Academy. Quem já tinha instalações não perde nada: o nível antigo vira o novo equivalente (o 5 virou 9).
+- Novo setor: Desenvolvimento de Equipe. Ele faz todos os projetos do carro renderem mais, e no nível 10 a equipe pode fabricar o próprio motor. O motor próprio nasce bem atrás dos fornecedores e pouco confiável, tem custo de programa a cada 4 semanas e é desenvolvido na tela do Carro como as outras peças.
+
 ## 0.14.0 — 17/12/2026 — Fim de semana de verdade
 - Fórmula: três treinos livres antes da classificação. Você mexe em 5 ajustes do carro (asa, suspensão, altura, marchas e balanço de freio) e o piloto diz no rádio o que sentiu. A pista não vem com o acerto pronto.
 - Cada piloto tem seu estilo de acerto e seu nível de feedback. Piloto com pouco feedback pode ler errado e piorar o carro. O acerto vale de 0% a 100% e muda o tempo de volta na classificação e na corrida.

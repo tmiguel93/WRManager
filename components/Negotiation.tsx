@@ -1,4 +1,5 @@
 "use client";
+import { eff } from "@/game/structure";
 import { useMemo, useState } from "react";
 import { ovr } from "@/game/generate";
 import { canNegotiate, driverDemand, money, negotiate, wantsNum1, type Offer, type OfferResult } from "@/game/market";
@@ -25,7 +26,7 @@ function Slider({ label, value, min, max, step, onChange, hint }: { label: strin
 
 export function potentialRange(world: ReturnType<typeof useGame>["world"], d: Driver) {
   if (d.academy) return [d.scoutLo, d.scoutHi] as const;
-  const width = Math.max(4, 30 - world.player.facilities.scouting.level * 4);
+  const width = Math.max(4, 30 - eff(world, "scouting") * 4);
   let h = 0;
   for (const ch of d.id) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   const o = ovr(d);

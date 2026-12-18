@@ -137,16 +137,27 @@ export const TRAITS: Record<string, string> = {
   Encrenqueiro: "Pavio curto: briga com companheiro, imprensa e comissários. Mais toques na pista e multas de vez em quando.",
 };
 
-export const FACILITIES: Record<FacilityKey, { name: string; effect: string }> = {
-  factory: { name: "Fábrica", effect: "Desenvolvimento de suspensão e freios, e confiabilidade do carro." },
-  windTunnel: { name: "Túnel de vento", effect: "Ganhos maiores no chassi e na aerodinâmica." },
-  simulator: { name: "Simulador", effect: "Tecnologia embarcada e evolução dos pilotos durante a temporada." },
-  pitCrew: { name: "Centro de pit stop", effect: "Paradas mais rápidas e menos erros nos boxes." },
-  academy: { name: "Academy", effect: "Mais vagas e treino melhor para os jovens." },
-  scouting: { name: "Olheiros", effect: "Revela o potencial dos pilotos com mais precisão." },
-  commercial: { name: "Comercial", effect: "Patrocínios mais valiosos e mais vagas de patrocinador. No nível 5, abre 2 vagas extras." },
+// weight: prioridade (quanto o setor rende em desempenho); multiplica custo e manutenção
+export const FACILITIES: Record<FacilityKey, { name: string; effect: string; weight: number; tag: string }> = {
+  windTunnel: { name: "Túnel de vento", effect: "Ganhos maiores no chassi e na aerodinâmica.", weight: 1.7, tag: "Desempenho" },
+  engineering: { name: "Desenvolvimento de Equipe", effect: "Todos os projetos do carro rendem mais. No nível 10, a equipe pode fabricar o próprio motor.", weight: 1.6, tag: "Desempenho" },
+  factory: { name: "Fábrica", effect: "Suspensão, freios e confiabilidade. Nos níveis 5 e 9, mais uma linha de desenvolvimento.", weight: 1.45, tag: "Desempenho" },
+  simulator: { name: "Simulador", effect: "Tecnologia embarcada e evolução dos pilotos durante a temporada.", weight: 1.25, tag: "Desempenho" },
+  pitCrew: { name: "Centro de pit stop", effect: "Paradas mais rápidas e menos erros nos boxes.", weight: 1.0, tag: "Corrida" },
+  commercial: { name: "Comercial", effect: "Patrocínios mais valiosos e mais vagas de patrocinador. No nível 9, abre 2 vagas extras.", weight: 0.85, tag: "Dinheiro" },
+  academy: { name: "Academy", effect: "Mais vagas e treino melhor para os jovens.", weight: 0.65, tag: "Pilotos" },
+  scouting: { name: "Olheiros", effect: "Revela o potencial dos pilotos com mais precisão.", weight: 0.55, tag: "Pilotos" },
 };
-export const FACILITY_ORDER: FacilityKey[] = ["factory", "windTunnel", "simulator", "pitCrew", "academy", "scouting", "commercial"];
+export const FACILITY_ORDER: FacilityKey[] = ["windTunnel", "engineering", "factory", "simulator", "pitCrew", "commercial", "academy", "scouting"];
+export const FACILITY_MAX = 10;
+/** Fibonacci: 1, 1, 2, 3, 5, 8, 13, 21, 34, 55 */
+export function fib(n: number) {
+  let a = 1, b = 1;
+  for (let i = 2; i < n; i++) [a, b] = [b, a + b];
+  return n <= 2 ? 1 : b;
+}
+/** Efeito de um nível (1–10) na escala de antes (que ia até 5): o nível 9 rende o que o antigo 5 rendia. */
+export const facEff = (level: number) => 1 + (level - 1) * 0.5;
 
 export const DEFAULT_MODS: Mods = { devLines: 0,
   negotiation: 0,
@@ -191,6 +202,16 @@ export const RULE_POOL: RuleProposal[] = [
   { id: "pit-lento", name: "Limite de velocidade no pit menor", desc: "Cada parada custa 4 s a mais.", pitMult: 1.18 },
   { id: "sem-ordens", name: "Ordens de equipe proibidas", desc: "Como na F1 de 2003 a 2010: nada de mandar um piloto abrir passagem para o outro.", noTeamOrders: true },
   { id: "eletronica", name: "Pacote eletrônico aberto", desc: "Tecnologia embarcada e câmbio ganham peso.", weights: { electronics: 0.06, gearbox: 0.03, chassis: -0.05, clutch: -0.02, fuel: -0.02 } },
+  { id: "reabastecimento", name: "Volta do reabastecimento", desc: "Os carros largam leves e reabastecem nas paradas: voltas mais rápidas, mas cada parada fica 4 s mais longa.", refuel: true },
+  { id: "limite-pneus", name: "Limite de jogos de pneus", desc: "Só 2 saídas por treino livre e no máximo 2 voltas lançadas em cada sessão da classificação.", tyreLimit: true },
+  { id: "novos-motores", name: "Abertura para novos fabricantes de motor", desc: "Duas marcas novas de motor entram na categoria, mais baratas e com muito a evoluir.", newEngines: true },
+  { id: "motor-unico", name: "Motor único para todos", desc: "Um fornecedor de motor para a categoria inteira: o motor deixa de fazer diferença e o contrato fica 30% mais barato.", singleEngine: true, weights: { engine: -0.3 } },
+  { id: "pneu-unico", name: "Uma marca de pneu", desc: "Todos usam o mesmo pneu, mais conservador: desgaste 10% menor.", tyreBrands: 1, degMult: 0.9 },
+  { id: "pneu-duas", name: "Guerra de pneus: 2 marcas", desc: "Duas marcas de pneu no grid. Uma delas vai durar mais que a outra, e cada equipe é sorteada para uma.", tyreBrands: 2 },
+  { id: "pneu-tres", name: "Guerra de pneus: 3 marcas", desc: "Três marcas de pneu: a diferença de durabilidade entre as equipes fica grande.", tyreBrands: 3 },
+  { id: "pecas-contadas", name: "Peças com uso limitado", desc: "Motores e câmbios precisam durar mais: quebras ficam 40% mais frequentes, mas fornecedores cobram 10% menos.", failMult: 1.4, costMult: 0.9 },
+  { id: "fim-de-semana-curto", name: "Fim de semana compacto", desc: "Só 2 treinos livres antes da classificação.", shortPractice: true },
+  { id: "volta-unica", name: "Classificação de volta única", desc: "Cada piloto tem uma só volta lançada por sessão da classificação: errou, largou atrás.", singleLap: true },
 ];
 
 export const NAMES: Record<string, { first: string[]; last: string[] }> = {

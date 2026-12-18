@@ -4,6 +4,7 @@ import { lapsFor, offDiscipline, ovr } from "./generate";
 import { getMods } from "./mods";
 import type { Driver, PartKey, RaceResultRow, Strategy, Team, Track, World } from "./types";
 import { runQualifying, setupLossFor } from "./weekend";
+import { eff, tyreBrandFactor } from "./structure";
 
 export type Compound = "macio" | "médio" | "duro" | "inter" | "chuva";
 export const COMPOUND: Record<Compound, { delta: number; life: number; color: string; short: string }> = {
@@ -205,8 +206,9 @@ export function teamReliability(world: World, team: Team) {
   if (team.isPlayer) {
     const p = world.player;
     const sups = Object.values(p.suppliers).map((d) => world.suppliers.find((s) => s.id === d!.supplierId)?.reliability ?? 60);
+    if (p.ownEngine) sups.push(p.ownEngine.reliability);
     const supRel = sups.length ? sups.reduce((a, b) => a + b, 0) / sups.length : 60;
-    rel = rel * 0.5 + supRel * 0.5 + (p.facilities.factory.level - 1) * 3 + getMods(world).reliability;
+    rel = rel * 0.5 + supRel * 0.5 + (eff(world, "factory") - 1) * 3 + getMods(world).reliability;
   }
   return clamp(rel, 30, 99);
 }
@@ -215,6 +217,7 @@ export function tyreLife(c: Compound, track: Track, world: World, d: Driver, pla
   let life = COMPOUND[c].life / track.deg;
   life /= world.rules.active?.degMult ?? 1;
   if (player) life /= getMods(world).tyreDeg;
+  life *= tyreBrandFactor(world, d.teamId);
   life *= 0.85 + d.skills.tyre / 330;
   if (d.traits.includes("Gestor de Pneus")) life *= 1.12;
   return life;
@@ -302,10 +305,11 @@ export function startRace(
   // ritmo seco; a chuva entra volta a volta pelo pneu e pela umidade da pista
   const base = track.baseLap * (1 + (tier - 1) * 0.03);
   const startRain = fc.wet ? rng.range(0.4, 0.9) : 0;
-  const pf = world.player.facilities.pitCrew.level;
+  const pf = eff(world, "pitCrew");
   // perda no pit lane (entrar, andar a 60–80 km/h e sair), sem contar o tempo parado
   const laneByKind: Record<string, number> = { rua: 17.5, travada: 18.5, mista: 19, rápida: 20.5 };
-  const pitLoss = (laneByKind[track.kind] ?? 19) * (world.rules.active?.pitMult ?? 1);
+  // regra do reabastecimento: o tempo parado para pôr combustível entra na perda do pit
+  const pitLoss = (laneByKind[track.kind] ?? 19) * (world.rules.active?.pitMult ?? 1) + (world.rules.active?.refuel && !isEndurance(tier) ? 4 : 0);
   if (isEndurance(tier)) {
     const es = startEndurance(world, eventIndex, quali, strategies, { track, tier, wet: fc.wet, laps, weights, rng });
     setupWeather(es, fc.chance, startRain, rng);
@@ -725,7 +729,7 @@ export function flagNow(st: RaceState, lap = st.lap): Flag {
 /** Tempo parado num pit de pneus (s), pela categoria e pelo time de box. */
 function stationaryTime(st: RaceState, c: CarState, world: World, rng: RNG) {
   let s = st.stationary ?? 3;
-  if (c.player) s -= world.player.facilities.pitCrew.level * 0.22 - (world.player.raceMods?.pit ?? 0);
+  if (c.player) s -= eff(world, "pitCrew") * 0.22 - (world.player.raceMods?.pit ?? 0);
   else s -= (world.teams[c.teamId].reputation / 100) * 0.5;
   s += Math.abs(rng.gauss(0, 0.25));
   return Math.max(1.9, s);
@@ -773,6 +777,7 @@ export function stepLap(world: World, st: RaceState): RaceState {
       t += c.mode === "atacar" ? -0.32 : c.mode === "poupar" ? 0.42 : 0;
       t -= c.paceBonus ?? 0;
       t += c.setupLoss ?? 0;
+      if (world.rules.active?.refuel) t -= 0.55 * (st.baseLap / 90); // carro leve com reabastecimento
       let sd = 0.22 + (100 - d.skills.consistency) / 220 + (c.mode === "atacar" ? 0.08 : 0);
       if (c.player) sd *= 1 - mods.morale / 200;
       t += rng.gauss(0, sd);
@@ -829,7 +834,7 @@ export function stepLap(world: World, st: RaceState): RaceState {
       st.log.push({ lap: lapNo, text: `${name(c.driverId)} ${loss > 3 ? "rodou" : "errou"} e perdeu ${loss.toFixed(1)} s.`, tone: "bad", driverId: c.driverId, kind: "error" });
     }
     // quebras
-    const failP = ((100 - c.relFactor) / 100) * 0.0032 * (c.mode === "atacar" ? 1.25 : 1) * (neutral ? 0.5 : 1);
+    const failP = ((100 - c.relFactor) / 100) * 0.0055 * (world.rules.active?.failMult ?? 1) * (c.mode === "atacar" ? 1.25 : 1) * (neutral ? 0.5 : 1);
     if (rng.chance(failP)) {
       c.dnf = rng.pick(["Motor", "Câmbio", "Hidráulica", "Embreagem", "Freios", "Elétrica", "Suspensão"]);
       c.dnfLap = lapNo;
@@ -892,9 +897,9 @@ export function stepLap(world: World, st: RaceState): RaceState {
       }
       // infrações no pit lane
       if (rng.chance(0.01)) penalize(st, c, lapNo, rng.chance(0.75) ? "time" : "dt", 5, "excesso de velocidade no pit lane", name, rng);
-      const unsafeP = c.player ? 0.012 - world.player.facilities.pitCrew.level * 0.003 : 0.007;
+      const unsafeP = c.player ? 0.012 - eff(world, "pitCrew") * 0.003 : 0.007;
       if (rng.chance(unsafeP)) penalize(st, c, lapNo, "time", 5, "liberação insegura do box", name, rng);
-      const slowP = c.player ? 0.06 - world.player.facilities.pitCrew.level * 0.012 : 0.045;
+      const slowP = c.player ? 0.06 - eff(world, "pitCrew") * 0.012 : 0.045;
       let slowNote = "";
       if (rng.chance(slowP)) {
         const extra = rng.range(2.5, 7);
@@ -1284,7 +1289,7 @@ function stepEndurance(world: World, st: RaceState): RaceState {
       }
     }
     // quebras: a maioria se conserta nos boxes
-    const failP = ((100 - c.relFactor) / 100) * 0.0024 * (c.mode === "atacar" ? 1.25 : 1) * (neutral ? 0.5 : 1);
+    const failP = ((100 - c.relFactor) / 100) * 0.0042 * (world.rules.active?.failMult ?? 1) * (c.mode === "atacar" ? 1.25 : 1) * (neutral ? 0.5 : 1);
     if (rng.chance(failP)) {
       const part = rng.pick(["motor", "câmbio", "hidráulica", "embreagem", "freios", "elétrica", "suspensão"]);
       if (rng.chance(0.3)) {
@@ -1327,14 +1332,14 @@ function stepEndurance(world: World, st: RaceState): RaceState {
       const tyreDue = c.pitRequest || wcall || c.tyreAge >= life * 0.8;
       // pneus só depois do reabastecimento, com uma pistola por vez: ~17 s
       let tyreTime = tyreDue ? 17 + Math.abs(rng.gauss(0, 1)) : 0;
-      if (c.player && tyreDue) tyreTime -= world.player.facilities.pitCrew.level * 0.6;
+      if (c.player && tyreDue) tyreTime -= eff(world, "pitCrew") * 0.6;
       const swap = c.swapRequest || (c.crew!.length > 1 && (tired || c.stint! >= c.stintLaps! * 2 - 0.5));
       // troca de piloto acontece durante o reabastecimento; sem ele, custa ~8 s
       const swapTime = swap && fuelTime < 10 ? 8 : 0;
       let stop = fuelTime + tyreTime + swapTime + 3;
       if (c.player) {
         stop += mods.pitLoss;
-        const lvl = world.player.facilities.pitCrew.level;
+        const lvl = eff(world, "pitCrew");
         if (rng.chance(0.06 - lvl * 0.01)) {
           const extra = rng.range(4, 12);
           stop += extra;

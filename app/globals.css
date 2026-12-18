@@ -891,3 +891,7 @@ ul.radio li { background: var(--tarmac-2); border-radius: 10px 10px 10px 2px; pa
   .sheet-head h2 { font-size: 22px; }
 }
 .orders { align-content: start; }
+.bribe { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 12px; }
+.bribe select { background: var(--tarmac-2); color: inherit; border: 1px solid var(--line); border-radius: var(--r-s); padding: 6px 8px; }
+.bribe-list { display: grid; gap: 6px; }
+.bribe-row { flex-wrap: wrap; gap: 6px; font-size: 14px; }

@@ -204,7 +204,8 @@ export type FacilityKey =
   | "pitCrew"
   | "academy"
   | "scouting"
-  | "commercial";
+  | "commercial"
+  | "engineering"; // Desenvolvimento de Equipe (no nível 10 libera o motor próprio)
 
 export interface FacilityState {
   level: number;
@@ -213,7 +214,7 @@ export interface FacilityState {
 
 export interface DevProject {
   id: string;
-  part: InHousePart;
+  part: InHousePart | "engine"; // "engine" só com motor próprio
   focus: "seguro" | "equilibrado" | "agressivo";
   weeksTotal: number;
   weeksLeft: number;
@@ -269,6 +270,15 @@ export interface RuleProposal {
   devCostMult?: number;
   pitMult?: number;
   noTeamOrders?: boolean;
+  failMult?: number; // multiplica a chance de quebra
+  refuel?: boolean; // fórmula com reabastecimento: carro mais leve, parada mais longa
+  tyreLimit?: boolean; // jogos de pneus limitados no fim de semana
+  shortPractice?: boolean; // só 2 treinos livres
+  singleLap?: boolean; // classificação de volta única
+  tyreBrands?: number; // 1, 2 ou 3 marcas de pneu no grid
+  newEngines?: boolean; // novos fabricantes de motor entram na categoria
+  singleEngine?: boolean; // motor único para todos
+  costMult?: number; // fornecedores ficam mais caros/baratos
 }
 
 export interface FinanceLine {
@@ -307,6 +317,7 @@ export interface Player {
   raceMods?: RaceMods; // efeitos de dilemas na próxima corrida
   lineupSwap?: { out: string; in: string; event: number }; // reserva pagante escalado nesta corrida
   pressLog?: { event: number; ids: string[] };
+  ownEngine?: { since: number; reliability: number }; // motor próprio (Desenvolvimento de Equipe nível 10)
   weekend?: WeekendState; // treinos do fim de semana de corrida em andamento // quem já foi comentado na imprensa após a última corrida
   relations?: Record<string, number>; // relação entre pilotos da equipe (0–100), chave "idA|idB"
   teamId: string;
@@ -356,8 +367,11 @@ export interface PracticeRun {
   read: number; // quanto o piloto acha que o carro está acertado (0–100)
   hints: PracticeHint[];
   ok: SetupKey[];
+  shift?: boolean; // a pista mudou durante essa saída e o acerto caiu
 }
 export interface WeekendState {
+  locked?: Record<string, boolean>; // acerto travado (não muda mais e não corre risco de cair)
+  drift?: Record<string, Setup>; // quanto a pista mudou desde o início do fim de semana
   event: number;
   phase: "pratica" | "quali";
   session: number; // treino atual (0 = TL1 ou sessão adaptativa)
@@ -380,7 +394,14 @@ export interface World {
   sponsors: Sponsor[];
   player: Player;
   news: NewsItem[];
-  rules: { proposals: RuleProposal[]; voted?: string; active?: RuleProposal | null; voteWeek: number };
+  rules: {
+    proposals: RuleProposal[];
+    voted?: string;
+    active?: RuleProposal | null;
+    voteWeek: number;
+    bribes?: { teamId: string; proposalId: string; cost: number }[]; // representantes enviados nesta votação
+    tyreBrand?: Record<string, number>; // marca de pneu de cada equipe (quando há guerra de pneus)
+  };
   champions: { year: number; tier: number; driver: string; team: string }[];
   phase: "preseason" | "season" | "offseason";
   idCounter: number;

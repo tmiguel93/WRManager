@@ -1,3 +1,4 @@
+import { eff } from "./structure";
 import { RNG, clamp } from "./rng";
 import { cat, CATEGORIES, eqTier, familyOf, isEndurance, seatsFor } from "./data";
 import { disciplineOf, makeAIContract, makeDriver, nid, offDiscipline, ovr, salaryNorm, supplierFits, supplierPrice } from "./generate";
@@ -349,7 +350,7 @@ export function releaseDriver(world: World, d: Driver) {
 // ——— Patrocínios ———
 
 export function sponsorSlots(world: World) {
-  const lvl = world.player.facilities.commercial.level;
+  const lvl = eff(world, "commercial");
   // nível 5 do Comercial abre 2 vagas extras de patrocinador secundário
   return { principal: 1, secundário: 1 + Math.min(3, Math.floor((lvl + 1) / 2)) + (lvl >= 5 ? 2 : 0) };
 }
@@ -372,13 +373,13 @@ export function genSponsorOffers(world: World, rng: RNG, opts: { slot?: "princip
   const taken = new Set([...p.sponsors.map((s) => s.sponsorId), ...p.sponsorOffers.map((o) => o.sponsorId)]);
   const limit = team.reputation + 45 + (10 - eqTier(team.tier)) * 4;
   let fitting = world.sponsors.filter((s) => !taken.has(s.id) && s.prestige <= limit);
-  const n = opts.n ?? 2 + Math.floor(p.facilities.commercial.level / 2) + rng.int(0, 2);
+  const n = opts.n ?? 2 + Math.floor(eff(world, "commercial") / 2) + rng.int(0, 2);
   // nunca fica sem proposta: se faltar empresa do porte da equipe, entram as mais modestas que sobraram
   if (fitting.length < n) {
     const rest = world.sponsors.filter((s) => !taken.has(s.id) && s.prestige > limit).sort((a, b) => a.prestige - b.prestige);
     fitting = fitting.concat(rest.slice(0, n - fitting.length));
   }
-  const commercial = 1 + (p.facilities.commercial.level - 1) * 0.07;
+  const commercial = 1 + (eff(world, "commercial") - 1) * 0.07;
   const media = team.driverIds.reduce((m, id) => {
     const tr = world.drivers[id]?.traits || [];
     return m * (tr.includes("Queridinho da Mídia") ? 1.1 : 1) * (tr.includes("Superstar") ? 1.25 : 1);

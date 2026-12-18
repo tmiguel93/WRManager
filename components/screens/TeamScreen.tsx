@@ -1,4 +1,6 @@
 "use client";
+import { BribePanel } from "../RuleVote";
+import { canBribe } from "@/game/structure";
 import { useState } from "react";
 import { cat, PATHS } from "@/game/data";
 import { playerTeam } from "@/game/season";
@@ -40,6 +42,17 @@ export default function TeamScreen({ onReset }: { onReset: () => void }) {
               <p><b>{world.rules.active.name}.</b> <span className="muted">{world.rules.active.desc}</span></p>
             ) : (
               <p className="muted">Regulamento padrão. A votação acontece em janeiro.</p>
+            )}
+            {canBribe(world) && (
+              <>
+                <h3 style={{ marginTop: 14 }}>Em votação para {world.week >= 47 ? world.year + 1 : world.year}</h3>
+                <ul style={{ margin: "4px 0", paddingLeft: 18, fontSize: 14 }}>
+                  {world.rules.proposals.map((p) => (
+                    <li key={p.id}><b>{p.name}.</b> <span className="muted">{p.desc}</span></li>
+                  ))}
+                </ul>
+                <BribePanel />
+              </>
             )}
           </section>
           <section className="panel">

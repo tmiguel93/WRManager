@@ -13,9 +13,13 @@ import { SAVE_VERSION } from "./audit";
 import { maybeDilemma, moraleWalkouts } from "./dilemmas";
 import { bumpRelation, carRating, driverNorm, raceRows, weightsFor, type RaceState } from "./sim";
 import type { DevProject, Driver, FacilityKey, InHousePart, PartKey, SuppliedPart, Team, World } from "./types";
+import { facEff, fib, FACILITY_MAX } from "./data";
+import { addNewEngines, assignTyreBrands, balanceSupplier, BRAND_NAMES, bribeChance, bribeRisk, bribeTargets, eff, evolveSuppliers, ownEngineRunning } from "./structure";
 
 export const IN_HOUSE: InHousePart[] = ["chassis", "suspension", "brakes", "electronics"];
 export const SUPPLIED: SuppliedPart[] = ["engine", "gearbox", "clutch", "fuel"];
+/** Peças que vêm de fornecedor para o jogador (sem o motor, se a equipe fabrica o próprio). */
+export const suppliedFor = (w: World): SuppliedPart[] => (w.player.ownEngine ? SUPPLIED.filter((k) => k !== "engine") : SUPPLIED);
 
 export function playerTeam(w: World) {
   return w.teams[w.player.teamId];
@@ -33,7 +37,7 @@ export function bumpSeed(w: World) {
 
 export function syncSuppliedParts(w: World) {
   const t = playerTeam(w);
-  for (const part of SUPPLIED) {
+  for (const part of suppliedFor(w)) {
     const deal = w.player.suppliers[part];
     const s = deal ? w.suppliers.find((x) => x.id === deal.supplierId) : null;
     t.parts[part] = s ? supplierRel(s, t.tier, w.suppliers) : 20;
@@ -58,7 +62,7 @@ export function blockers(w: World): string[] {
   if (w.week === 5) {
     const seats = seatsNow;
     if (t.driverIds.length < seats && !inj.length) out.push(`Contrate ${seats - t.driverIds.length} piloto(s) antes da primeira etapa.`);
-    const miss = SUPPLIED.filter((p) => !w.player.suppliers[p]);
+    const miss = suppliedFor(w).filter((p) => !w.player.suppliers[p]);
     if (miss.length) out.push(`Feche contrato de fornecimento: ${miss.map((p) => ({ engine: "motor", gearbox: "câmbio", clutch: "embreagem", fuel: "combustível" })[p]).join(", ")}.`);
   }
   return out;
@@ -108,9 +112,9 @@ export function advanceWeek(w: World): string[] {
         pushNews(w, `${FACILITIES[k].name} chegou ao nível ${f.level}`, "good");
         if (k === "commercial") {
           genSponsorOffers(w, rng);
-          if (f.level >= 5) {
+          if (f.level === 9) {
             genSponsorOffers(w, rng, { slot: "secundário", n: 2 });
-            pushNews(w, "Comercial nível 5: 2 vagas extras de patrocínio", "good", "A estrutura comercial completa abre espaço para mais dois patrocinadores secundários. Há ofertas novas na mesa.");
+            pushNews(w, "Comercial nível 9: 2 vagas extras de patrocínio", "good", "A estrutura comercial completa abre espaço para mais dois patrocinadores secundários. Há ofertas novas na mesa.");
           }
         }
       }
@@ -172,19 +176,25 @@ function monthly(w: World, rng: RNG) {
   // lesionados e banco continuam recebendo
   const sal = [...team.driverIds, ...(team.injured || []), ...(team.bench || [])].reduce((a, id) => a + (w.drivers[id]?.contract?.salary || 0) / 13, 0);
   if (sal) addFinance(w, "Salários dos pilotos", -sal * mods.costs);
-  const sup = Object.values(p.suppliers).reduce((a, d) => a + (d?.cost || 0) / 13, 0);
+  const rule = w.rules.active;
+  const sup = (Object.entries(p.suppliers) as [SuppliedPart, { cost: number } | undefined][]).reduce(
+    (a, [k, d]) => a + ((d?.cost || 0) / 13) * (rule?.costMult ?? 1) * (k === "engine" && rule?.singleEngine ? 0.7 : 1),
+    0,
+  );
   if (sup) addFinance(w, "Fornecedores", -sup * mods.costs);
-  const maint = (Object.values(p.facilities).reduce((a, f) => a + f.level, 0) * 2.4 + 6) * Math.pow(scale, 0.75);
+  // manutenção: setores que rendem mais desempenho custam mais para manter
+  const maint = ((Object.entries(p.facilities) as [FacilityKey, { level: number }][]).reduce((a, [k, f]) => a + facEff(f.level) * (FACILITIES[k]?.weight ?? 1), 0) * 2.4 + 6) * Math.pow(scale, 0.75);
   addFinance(w, "Operação e instalações", -maint * mods.costs);
+  if (p.ownEngine) addFinance(w, "Programa de motor próprio", -ownEngineRunning(w) * mods.costs);
   if (p.academy.length) addFinance(w, "Academy", -p.academy.length * 1.5 * Math.pow(scale, 0.5) * mods.costs);
 
   // academy e evolução durante a temporada
-  const acLvl = p.facilities.academy.level;
+  const acLvl = eff(w, "academy");
   for (const id of p.academy) {
     const d = w.drivers[id];
     if (d) grow(d, 0.035 * (1 + acLvl * 0.18) * mods.driverGrowth, rng);
   }
-  const simLvl = p.facilities.simulator.level;
+  const simLvl = eff(w, "simulator");
   for (const id of team.driverIds) {
     const d = w.drivers[id];
     if (d && d.age <= 27) grow(d, 0.01 * (1 + simLvl * 0.2) * mods.driverGrowth, rng);
@@ -211,6 +221,9 @@ function grow(d: Driver, rate: number, rng: RNG) {
 
 function newYear(w: World, rng: RNG) {
   w.phase = "preseason";
+  // fornecedores evoluem de um ano para o outro
+  const ev = evolveSuppliers(w, rng);
+  if (ev.length) pushNews(w, "Fornecedores mudaram para a nova temporada", "info", ev.slice(0, 6).join("; ") + ".");
   // quem passou a temporada fora da especialidade pode virar polivalente
   for (const d of Object.values(w.drivers)) {
     const t = d.teamId ? w.teams[d.teamId] : null;
@@ -234,8 +247,9 @@ export function openWindow(w: World, rng: RNG) {
     d.mood = 1;
     d.counters = undefined;
   }
-  w.rules.proposals = rng.shuffle(RULE_POOL.slice()).slice(0, 3);
+  w.rules.proposals = rng.shuffle(RULE_POOL.slice()).slice(0, 4);
   w.rules.voted = undefined;
+  w.rules.bribes = [];
   newScoutPool(w, rng);
   ensureFreePool(w, rng);
   p.sponsorOffers = [];
@@ -245,19 +259,52 @@ export function openWindow(w: World, rng: RNG) {
 
 // ——— Regulamento ———
 export function vote(w: World, proposalId: string) {
+  if (!w.rules.proposals.some((x) => x.id === proposalId)) return null;
   const rng = rngFor(w, 9);
   const votes: Record<string, number> = {};
   for (const pr of w.rules.proposals) votes[pr.id] = 0;
   votes[proposalId] += 1.5; // seu voto
-  for (let i = 0; i < 9; i++) votes[rng.pick(w.rules.proposals).id] += 1;
+  const bribes = w.rules.bribes ?? [];
+  const bought: string[] = [];
+  const caught: string[] = [];
+  // cada equipe da categoria vota; as que receberam seu representante podem ser convencidas
+  for (const t of bribeTargets(w)) {
+    const b = bribes.find((x) => x.teamId === t.id);
+    if (b && rng.chance(bribeChance(t))) {
+      votes[b.proposalId] += 1;
+      bought.push(t.name);
+    } else votes[rng.pick(w.rules.proposals).id] += 1;
+  }
+  bribes.forEach((b, i) => {
+    if (rng.chance(bribeRisk(i + 1))) caught.push(b.teamId);
+  });
   const win = Object.entries(votes).sort((a, b) => b[1] - a[1])[0][0];
   w.rules.voted = proposalId;
   w.rules.active = w.rules.proposals.find((x) => x.id === win)!;
   pushNews(w, `Regulamento aprovado: ${w.rules.active.name}`, win === proposalId ? "good" : "info", `${w.rules.active.desc} Placar: ${Object.entries(votes).map(([k, v]) => `${w.rules.proposals.find((x) => x.id === k)!.name} ${v}`).join(", ")}.`);
-  return { winner: w.rules.active, votes };
+  if (bribes.length) pushNews(w, `Seus representantes convenceram ${bought.length} de ${bribes.length} equipes`, bought.length ? "good" : "bad", bought.length ? `Votaram como você queria: ${bought.join(", ")}.` : "Ninguém mudou o voto, e o dinheiro não volta.");
+  if (caught.length) {
+    const team = playerTeam(w);
+    const fine = Math.round(bribes.filter((b) => caught.includes(b.teamId)).reduce((a, b) => a + b.cost, 0) * 1.5);
+    addFinance(w, "Multa: compra de votos", -fine);
+    team.reputation = clamp(team.reputation - 4 * caught.length, 0, 100);
+    pushNews(w, "Escândalo: representante flagrado comprando voto", "bad", `A federação descobriu ${caught.length === 1 ? "o acordo com a " : "os acordos com "}${caught.map((id) => w.teams[id].name).join(", ")}. Multa de ${money(fine)} e a reputação da equipe caiu.`);
+  }
+  w.rules.bribes = [];
+  return { winner: w.rules.active, votes, bought: bought.length, caught: caught.length };
 }
 
 function applyRules(w: World) {
+  const r = w.rules.active;
+  assignTyreBrands(w);
+  if (r?.newEngines) {
+    const added = addNewEngines(w, rngFor(w, 61));
+    if (added.length) pushNews(w, `Novos fabricantes de motor: ${added.map((s) => s.name).join(" e ")}`, "info", "Mais baratos e atrás dos outros, mas com muito espaço para evoluir. Já aparecem em Carro e fornecedores.");
+  }
+  if (r?.tyreBrands && r.tyreBrands >= 2) {
+    const mine = w.rules.tyreBrand?.[w.player.teamId] ?? 0;
+    pushNews(w, `Sua equipe vai usar pneus ${BRAND_NAMES[mine]}`, "info", `Há ${r.tyreBrands} marcas no grid nesta temporada, e a durabilidade muda de uma para outra.`);
+  }
   if (!w.rules.active && w.rules.proposals.length) {
     w.rules.active = w.rules.proposals[0];
   }
@@ -269,34 +316,39 @@ export const DEV_FOCUS = {
   equilibrado: { weeks: 5, gain: [1, 6] as [number, number], cost: 1 },
   agressivo: { weeks: 7, gain: [-2, 10] as [number, number], cost: 1.35 },
 };
-const DEV_FACILITY: Record<InHousePart, FacilityKey> = {
+const DEV_FACILITY: Record<InHousePart | "engine", FacilityKey> = {
   chassis: "windTunnel",
   suspension: "factory",
   brakes: "factory",
   electronics: "simulator",
+  engine: "engineering",
 };
+export type DevPart = InHousePart | "engine";
 
-export function devQuote(w: World, part: InHousePart, focus: keyof typeof DEV_FOCUS) {
+export function devQuote(w: World, part: DevPart, focus: keyof typeof DEV_FOCUS) {
   const t = playerTeam(w);
   const mods = getMods(w);
   const f = DEV_FOCUS[focus];
-  const lvl = w.player.facilities[DEV_FACILITY[part]].level;
+  // setor da peça + Desenvolvimento de Equipe (vale para todas)
+  const lvl = eff(w, DEV_FACILITY[part]) + (part === "engine" ? 0 : (eff(w, "engineering") - 1) * 0.5);
   const fb = t.driverIds.map((id) => w.drivers[id]).filter(Boolean);
   const feedback = fb.length ? fb.reduce((a, d) => a + d.skills.feedback + (d.traits.includes("Engenheiro de Pista") ? 10 : 0), 0) / fb.length : 40;
   const bonus = (lvl - 1) * 0.7 + (feedback - 50) / 25;
   const diminishing = t.parts[part] > 80 ? 0.6 : t.parts[part] > 65 ? 0.8 : 1;
   const lo = Math.round((f.gain[0] + bonus * 0.5) * mods.devGain * diminishing * 10) / 10;
   const hi = Math.round((f.gain[1] + bonus) * mods.devGain * diminishing * 10) / 10;
-  const cost = Math.round(cat(t.tier).budgetScale * 38 * f.cost * (1 + t.parts[part] / 120) * mods.devCost * (w.rules.active?.devCostMult ?? 1));
+  const cost = Math.round(cat(t.tier).budgetScale * 38 * f.cost * (1 + t.parts[part] / 120) * mods.devCost * (w.rules.active?.devCostMult ?? 1) * (part === "engine" ? 1.7 : 1));
   return { cost, weeks: f.weeks, gain: [lo, hi] as [number, number] };
 }
 
 export function devSlots(w: World) {
-  return 1 + getMods(w).devLines + (w.player.facilities.factory.level >= 3 ? 1 : 0) + (w.player.facilities.factory.level >= 5 ? 1 : 0);
+  const f = w.player.facilities.factory.level;
+  return 1 + getMods(w).devLines + (f >= 5 ? 1 : 0) + (f >= 9 ? 1 : 0);
 }
 
-export function startDev(w: World, part: InHousePart, focus: keyof typeof DEV_FOCUS) {
+export function startDev(w: World, part: DevPart, focus: keyof typeof DEV_FOCUS) {
   const p = w.player;
+  if (part === "engine" && !p.ownEngine) return "A equipe não fabrica motor: o motor vem do fornecedor.";
   if (p.dev.length >= devSlots(w)) return "Todas as linhas de desenvolvimento estão ocupadas. Melhore a Fábrica para ter mais.";
   if (p.dev.some((d) => d.part === part)) return "Já existe um projeto nessa peça.";
   const q = devQuote(w, part, focus);
@@ -311,7 +363,12 @@ function finishDev(w: World, dp: DevProject, rng: RNG) {
   const t = playerTeam(w);
   const g = Math.round(rng.range(dp.expectedGain[0], dp.expectedGain[1]) * 10) / 10;
   t.parts[dp.part] = clamp(Math.round((t.parts[dp.part] + g) * 10) / 10, 5, 99);
-  const label = { chassis: "chassi", suspension: "suspensão", brakes: "freios", electronics: "eletrônica" }[dp.part];
+  // motor próprio: cada projeto também mexe na confiabilidade (projeto agressivo arrisca mais)
+  if (dp.part === "engine" && w.player.ownEngine) {
+    const dr = dp.focus === "seguro" ? rng.range(2, 5) : dp.focus === "agressivo" ? rng.range(-3, 4) : rng.range(0, 4);
+    w.player.ownEngine.reliability = clamp(Math.round((w.player.ownEngine.reliability + dr) * 10) / 10, 30, 97);
+  }
+  const label = { chassis: "chassi", suspension: "suspensão", brakes: "freios", electronics: "eletrônica", engine: "motor" }[dp.part];
   pushNews(w, g >= 0 ? `Atualização de ${label}: +${g}` : `Projeto de ${label} falhou: ${g}`, g >= 0 ? "good" : "bad");
 }
 
@@ -321,9 +378,10 @@ export function facilityQuote(w: World, k: FacilityKey) {
   const t = playerTeam(w);
   const mods = getMods(w);
   const L = f.level;
-  const cost = Math.round(110 * Math.pow(L, 1.7) * Math.pow(cat(t.tier).budgetScale, 0.6) * mods.facilityCost);
-  const weeks = Math.round((3 + L * 3) * mods.facilityTime);
-  return { cost, weeks, max: L >= 5 };
+  // Fibonacci: cada nível custa e demora como a soma dos dois anteriores; setores de desempenho custam mais
+  const cost = Math.round(70 * FACILITIES[k].weight * fib(L + 1) * Math.pow(cat(t.tier).budgetScale, 0.6) * mods.facilityCost);
+  const weeks = Math.max(2, Math.round((2 + fib(L + 1) * 0.55) * mods.facilityTime));
+  return { cost, weeks, max: L >= FACILITY_MAX };
 }
 
 export function upgradeFacility(w: World, k: FacilityKey) {
@@ -339,11 +397,11 @@ export function upgradeFacility(w: World, k: FacilityKey) {
 
 // ——— Academy ———
 export function academyCapacity(w: World) {
-  return w.player.facilities.academy.level * 2;
+  return Math.round(eff(w, "academy") * 2);
 }
 
 export function scoutWidth(w: World) {
-  return Math.max(3, 32 - w.player.facilities.scouting.level * 5 - getMods(w).scouting * 4);
+  return Math.max(3, Math.round(32 - eff(w, "scouting") * 5 - getMods(w).scouting * 4));
 }
 
 export function newScoutPool(w: World, rng: RNG) {
@@ -354,7 +412,7 @@ export function newScoutPool(w: World, rng: RNG) {
     if (d && !d.academy && !d.teamId) delete w.drivers[id];
   }
   p.scoutPool = [];
-  const n = 4 + w.player.facilities.scouting.level;
+  const n = 4 + Math.round(eff(w, "scouting"));
   const width = scoutWidth(w);
   const mods = getMods(w);
   for (let i = 0; i < n; i++) {
@@ -643,7 +701,7 @@ function seasonEnd(w: World, rng: RNG) {
   // carros: nova temporada, regressão à média
   for (const t of Object.values(w.teams)) {
     for (const k of Object.keys(t.parts) as PartKey[]) {
-      if (t.isPlayer && SUPPLIED.includes(k as SuppliedPart)) continue;
+      if (t.isPlayer && suppliedFor(w).includes(k as SuppliedPart)) continue;
       const target = t.isPlayer ? 46 : 38 + t.reputation * 0.28 + rng.gauss(0, 6);
       t.parts[k] = clamp(Math.round((t.parts[k] * 0.78 + target * 0.22) * 10) / 10, 10, 99);
     }
@@ -724,7 +782,7 @@ function expireContracts(w: World) {
   const keep = p.sponsors.filter((s) => s.untilYear > w.year);
   for (const s of p.sponsors.filter((s) => s.untilYear <= w.year)) pushNews(w, `Fim do contrato com ${w.sponsors.find((x) => x.id === s.sponsorId)!.name}`, "info");
   p.sponsors = keep.map((s) => ({ ...s, earned: 0 }));
-  for (const k of SUPPLIED) {
+  for (const k of suppliedFor(w)) {
     const d = p.suppliers[k];
     if (d && d.untilYear <= w.year) {
       pushNews(w, `Contrato de ${({ engine: "motor", gearbox: "câmbio", clutch: "embreagem", fuel: "combustível" })[k]} terminou`, "bad", "Feche um novo fornecedor na janela.");
@@ -751,6 +809,7 @@ export function answerPromotion(w: World, accept: boolean) {
   team.reputation = clamp(team.reputation + 8, 1, 99);
   // carro precisa se adaptar ao novo nível
   for (const k of IN_HOUSE) team.parts[k] = clamp(Math.round(team.parts[k] * 0.82), 10, 99);
+  if (p.ownEngine) team.parts.engine = clamp(Math.round(team.parts.engine * 0.82), 10, 99);
   // fornecedores fora da faixa caem
   for (const k of SUPPLIED) {
     const d = p.suppliers[k];
@@ -855,6 +914,18 @@ export function pressTalk(w: World, driverId: string, kind: "praise" | "criticiz
 /** Ajusta saves antigos ao carregar: especialidade dos pilotos e mercado de agentes livres. */
 export function upgradeWorld(w: World) {
   let changed = false;
+  // formato 3: instalações vão até o nível 10 (o antigo nível N vira 2N-1, mesmo efeito),
+  // novo setor Desenvolvimento de Equipe e fornecedores rebalanceados (desempenho × confiabilidade)
+  if ((w.saveFormat ?? 0) < 3) {
+    for (const f of Object.values(w.player.facilities)) {
+      f.level = Math.min(FACILITY_MAX, f.level * 2 - 1);
+      if (f.building) f.building.toLevel = Math.min(FACILITY_MAX, f.building.toLevel * 2 - 1);
+    }
+    if (!w.player.facilities.engineering) w.player.facilities.engineering = { level: 1 };
+    for (const s of w.suppliers) balanceSupplier(s);
+    syncSuppliedParts(w);
+    changed = true;
+  }
   for (const d of Object.values(w.drivers)) {
     if (d.discipline) continue;
     const t = d.teamId ? w.teams[d.teamId] : null;

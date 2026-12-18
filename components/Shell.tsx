@@ -1,4 +1,5 @@
 "use client";
+import { BribePanel } from "./RuleVote";
 import { useLayoutEffect, useRef, useState } from "react";
 import { logoSvg } from "@/game/logo";
 import { Stinger, useStinger } from "./Stinger";
@@ -266,7 +267,7 @@ export default function Shell({ screen, setScreen, onLogout, onReset, registerGo
       {world.week === VOTE_WEEK && !world.rules.voted && (
         <Modal label="Votação do regulamento">
           <h2>Votação do regulamento {world.year}</h2>
-          <p className="muted">As equipes votam uma mudança para a temporada. Seu voto vale 1,5; as outras nove equipes votam livremente.</p>
+          <p className="muted">As equipes da categoria votam uma mudança para a temporada. Seu voto vale 1,5; cada outra equipe vale 1.</p>
           <div className="stack" style={{ marginTop: 12 }}>
             {world.rules.proposals.map((p) => (
               <button
@@ -274,7 +275,7 @@ export default function Shell({ screen, setScreen, onLogout, onReset, registerGo
                 className="pathcard"
                 onClick={() => {
                   const r = act("vote", { proposalId: p.id });
-                  toast(`Aprovado: ${r.winner.name}`, r.winner.id === p.id ? "good" : "info");
+                  if (r) toast(`Aprovado: ${r.winner.name}`, r.winner.id === p.id ? "good" : "info");
                 }}
               >
                 <div className="n">{p.name}</div>
@@ -282,6 +283,7 @@ export default function Shell({ screen, setScreen, onLogout, onReset, registerGo
               </button>
             ))}
           </div>
+          <BribePanel />
         </Modal>
       )}
 

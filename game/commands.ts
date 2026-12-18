@@ -7,6 +7,8 @@ import { generateWorld, type PlayerSetup } from "./generate";
 import { signReserve, swapFromBench } from "./injury";
 import {
   acceptSponsor,
+  addFinance,
+  pushNews,
   breakSponsorDeal,
   haggleSupplier,
   negotiate,
@@ -36,7 +38,8 @@ import {
   vote,
 } from "./season";
 import type { EmblemLayer } from "./emblem";
-import { practiceNext, practiceRun, type RunRequest } from "./weekend";
+import { lockSetup, practiceNext, practiceRun, type RunRequest } from "./weekend";
+import { bribeTeam, startOwnEngine } from "./structure";
 import type { FacilityKey, InHousePart, World } from "./types";
 
 import { CommandError } from "./cmderror";
@@ -130,7 +133,7 @@ export const COMMANDS: Record<string, Handler> = {
   swapInPayDriver: (w, a) => swapInPayDriver(w, str(a.payId), str(a.outId), int(a.eventIndex, 0, 99)),
   undoPaySwap: (w) => undoPaySwap(w),
   pressTalk: (w, a) => press(w, str(a.driverId), oneOf(a.kind, ["praise", "criticize"] as const)),
-  vote: (w, a) => vote(w, str(a.proposalId)),
+  vote: (w, a) => vote(w, str(a.proposalId)) ?? bad("Proposta inválida."),
   answerPromotion: (w, a) => answerPromotion(w, !!a.accept),
   answerFamily: (w, a) => answerFamily(w, !!a.accept),
   resolveDilemma: (w, a) => {
@@ -139,12 +142,14 @@ export const COMMANDS: Record<string, Handler> = {
   },
   releaseYouth: (w, a) => releaseYouth(w, str(a.driverId)),
   signYouth: (w, a) => signYouth(w, str(a.driverId)),
-  startDev: (w, a) => startDev(w, oneOf(a.part, ["chassis", "suspension", "brakes", "electronics"] as InHousePart[]), oneOf(a.focus, Object.keys(DEV_FOCUS) as (keyof typeof DEV_FOCUS)[])),
+  startDev: (w, a) => startDev(w, oneOf(a.part, ["chassis", "suspension", "brakes", "electronics", "engine"] as (InHousePart | "engine")[]), oneOf(a.focus, Object.keys(DEV_FOCUS) as (keyof typeof DEV_FOCUS)[])),
   haggleSupplier: (w, a) => {
     const id = str(a.supplierId);
     return haggleSupplier(w, id, rngFor(w, id.length * 13 + w.week));
   },
   signSupplier: (w, a) => {
+    const sup = w.suppliers.find((s) => s.id === a.supplierId);
+    if (sup?.part === "engine" && w.player.ownEngine) bad("A equipe fabrica o próprio motor.");
     const r = signSupplier(w, str(a.supplierId), int(a.years, 1, 3));
     syncSuppliedParts(w);
     return r;
@@ -179,6 +184,23 @@ export const COMMANDS: Record<string, Handler> = {
     const r = practiceRun(w, ei, a.setup, a.runs as RunRequest[]);
     if (typeof r === "string") bad(r);
     return r;
+  },
+  lockSetup: (w, a) => {
+    const ei = int(a.eventIndex, 0, 99);
+    if (currentRace(w) !== ei) bad("Essa corrida não está marcada para agora.");
+    const r = lockSetup(w, ei, str(a.key));
+    if (r) bad(r);
+    return true;
+  },
+  bribe: (w, a) => {
+    const r = bribeTeam(w, str(a.teamId), str(a.proposalId), (l, v) => addFinance(w, l, v));
+    if (r) bad(r);
+    return true;
+  },
+  startOwnEngine: (w) => {
+    const r = startOwnEngine(w, (l, v) => addFinance(w, l, v), (t, tone, b) => pushNews(w, t, tone, b));
+    if (r) bad(r);
+    return true;
   },
   practiceNext: (w, a) => {
     const ei = int(a.eventIndex, 0, 99);

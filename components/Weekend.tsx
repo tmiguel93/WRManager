@@ -19,6 +19,10 @@ import {
   SETUP_MAX,
   SETUP_MIN,
   weekendFor,
+  maxQLaps,
+  practiceSessions,
+  runsPerSession,
+  DRIFT_CHANCE,
   type EnduQPlan,
   type QChoices,
   type QPlan,
@@ -160,7 +164,7 @@ export function PracticeStage({ eventIndex, endu, mine, onQuali }: { eventIndex:
   const { world, act, toast } = useGame();
   const wk = weekendFor(world, eventIndex);
   const session = wk?.session ?? 0;
-  const sessions = endu ? 1 : 3;
+  const sessions = wk?.sessions ?? practiceSessions(world);
   const keys = endu ? ["car"] : mine.map((d) => d.id);
   const [setups, setSetups] = useState<Record<string, Setup>>(() => {
     const o: Record<string, Setup> = {};
@@ -170,7 +174,12 @@ export function PracticeStage({ eventIndex, endu, mine, onQuali }: { eventIndex:
   const [laps, setLaps] = useState<Record<string, number>>(() => Object.fromEntries(mine.map((d) => [d.id, 5])));
   const [going, setGoing] = useState<Record<string, boolean>>(() => Object.fromEntries(mine.map((d, i) => [d.id, endu ? i === 0 : true])));
   const [run, setRun] = useState<{ runs: PracticeRun[]; lap: number; done: boolean; key: number } | null>(null);
-  const runsLeft = (id: string) => wk?.runsLeft[id] ?? (endu ? 2 : 3);
+  const runsLeft = (id: string) => wk?.runsLeft[id] ?? runsPerSession(world);
+  const locked = (k: string) => !!wk?.locked?.[k];
+  function lock(k: string) {
+    const err = act("lockSetup", { eventIndex, key: k });
+    if (err === true) toast("Acerto travado: não muda mais e não corre risco de cair.", "good");
+  }
   const busy = !!run && !run.done;
 
   function go() {
@@ -227,6 +236,7 @@ export function PracticeStage({ eventIndex, endu, mine, onQuali }: { eventIndex:
                     </div>
                     {run.done && (
                       <>
+                        {r.shift && <p className="warn" style={{ fontSize: 13, margin: "4px 0" }}>A pista mudou nesta saída e o acerto caiu.</p>}
                         <ul className="radio">
                           {radioLines(r).map((l, i) => (
                             <li key={i}>“{l}”</li>
@@ -278,19 +288,30 @@ export function PracticeStage({ eventIndex, endu, mine, onQuali }: { eventIndex:
 
       <section className="orders">
         <div className="order-card">
-          <h3>{sessionName(endu, session)} {!endu && <span className="muted">de 3</span>}</h3>
+          <h3>{sessionName(endu, session)} {!endu && <span className="muted">de {sessions}</span>}</h3>
           <p className="muted" style={{ fontSize: 14 }}>
             {endu
               ? "30 minutos para adaptar o carro. Os pilotos dividem o mesmo acerto, e cada um sente o carro do seu jeito: quem tem mais feedback lê melhor o que falta."
               : "Ninguém diz como é a pista: o piloto sai, sente o carro e pede no rádio o que mudar. Mais voltas deixam a leitura mais confiável. Cada piloto tem seu próprio acerto."}
+          </p>
+          <p className="dim" style={{ fontSize: 13, marginTop: 6 }}>
+            A pista muda durante o fim de semana: com o acerto destravado, ele pode cair do nada a cada saída (~{Math.round(DRIFT_CHANCE * 100)}%) e também da última saída até a classificação. Trave quando estiver bom.
           </p>
         </div>
         {keys.map((k) => {
           const owners = endu ? mine : mine.filter((d) => d.id === k);
           return (
             <div key={k} className="order-card">
-              <h3>{endu ? "Acerto do carro" : `${owners[0].first} ${owners[0].last}`} <span className="muted">{!endu && `feedback ${Math.round(owners[0].skills.feedback)}`}</span></h3>
-              <SetupPanel value={setups[k]} onChange={(s) => setSetups({ ...setups, [k]: s })} disabled={busy} />
+              <h3>
+                {endu ? "Acerto do carro" : `${owners[0].first} ${owners[0].last}`} <span className="muted">{!endu && `feedback ${Math.round(owners[0].skills.feedback)}`}</span>
+                {locked(k) && <span className="chip good" style={{ marginLeft: 8 }}>Travado</span>}
+              </h3>
+              <SetupPanel value={locked(k) && wk?.setup[k] ? wk.setup[k] : setups[k]} onChange={(s) => setSetups({ ...setups, [k]: s })} disabled={busy || locked(k)} />
+              {!locked(k) && (
+                <button className="btn small" style={{ marginTop: 8 }} disabled={busy || !wk?.setup[k]} title={wk?.setup[k] ? "" : "Leve o carro para a pista primeiro"} onClick={() => lock(k)}>
+                  Travar acerto{wk?.setup[k] ? "" : " (depois da 1ª saída)"}
+                </button>
+              )}
               {owners.map((d) => (
                 <div key={d.id} className="row between wrap" style={{ marginTop: 8, gap: 8 }}>
                   {endu ? (
@@ -349,7 +370,7 @@ export function QualiFormula({ eventIndex, mine, onDone }: { eventIndex: number;
   }
   function landed() {
     const p: Record<string, QPlan> = {};
-    for (const d of mineIn) p[d.id] = plans[d.id];
+    for (const d of mineIn) p[d.id] = { ...plans[d.id], laps: Math.min(plans[d.id].laps, maxQLaps(world)) };
     setQc({ ...qc, [String(nextS)]: p });
     setRunning(null);
   }
@@ -391,7 +412,7 @@ export function QualiFormula({ eventIndex, mine, onDone }: { eventIndex: number;
                   )}
                   <div className="row between" style={{ marginTop: 6 }}>
                     <span className="muted">Voltas lançadas</span>
-                    <Seg label={`Voltas de ${d.last}`} value={String(p.laps) as "1" | "2" | "3" | "4"} onChange={(v) => setPlans({ ...plans, [d.id]: { ...p, laps: Number(v) } })} options={["1", "2", "3", "4"].map((v) => ({ v: v as "1" | "2" | "3" | "4", l: v }))} />
+                    <Seg label={`Voltas de ${d.last}`} value={String(Math.min(p.laps, maxQLaps(world))) as "1" | "2" | "3" | "4"} onChange={(v) => setPlans({ ...plans, [d.id]: { ...p, laps: Number(v) } })} options={(["1", "2", "3", "4"] as const).slice(0, maxQLaps(world)).map((v) => ({ v, l: v }))} />
                   </div>
                   <div className="row between" style={{ marginTop: 6 }}>
                     <span className="muted">Abordagem</span>

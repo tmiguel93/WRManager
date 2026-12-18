@@ -1,4 +1,5 @@
 "use client";
+import { eff } from "@/game/structure";
 import { useState } from "react";
 import { acceptSponsor, breakSponsorDeal, sponsorBreakFee, freeSponsorSlots, money, negotiateSponsor, objectiveText, sponsorAskChance, sponsorSlots, takeSponsorCounter } from "@/game/market";
 import type { SponsorDeal, SponsorOffer } from "@/game/types";
@@ -16,7 +17,6 @@ export default function Sponsors() {
   const slots = sponsorSlots(world);
   const used = { principal: p.sponsors.filter((s) => s.slot === "principal").length, secundário: p.sponsors.filter((s) => s.slot === "secundário").length };
   const free = freeSponsorSlots(world);
-  const lvl = p.facilities.commercial.level;
   // nível do Comercial que libera cada vaga secundária (2ª no nível 1, 3ª no 3, 4ª, 5ª e 6ª no 5)
   const SEC_UNLOCK = [0, 1, 3, 5, 5, 5];
   const secTotal = SEC_UNLOCK.length;
@@ -46,7 +46,7 @@ export default function Sponsors() {
         <div className="row between wrap">
           <h3 style={{ margin: 0 }}>Vagas no carro</h3>
           <span className={free.principal + free.secundário > 0 ? "good" : "muted"}>
-            {free.principal + free.secundário > 0 ? `${free.principal + free.secundário} vaga${free.principal + free.secundário > 1 ? "s" : ""} livre${free.principal + free.secundário > 1 ? "s" : ""}` : "Todas as vagas ocupadas"} · Comercial nível {lvl}
+            {free.principal + free.secundário > 0 ? `${free.principal + free.secundário} vaga${free.principal + free.secundário > 1 ? "s" : ""} livre${free.principal + free.secundário > 1 ? "s" : ""}` : "Todas as vagas ocupadas"} · Comercial nível {p.facilities.commercial.level}
           </span>
         </div>
         <div className="slotgrid">
